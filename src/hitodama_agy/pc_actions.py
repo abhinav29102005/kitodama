@@ -113,6 +113,7 @@ def set_thermal_mode(mode: str) -> str:
             normalized,
         ],
         close_fds=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     return f"Triggered thermal mode: {normalized}"
 
@@ -159,6 +160,7 @@ def type_at_cursor(text: str) -> str:
         input=cleaned,
         text=True,
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     time.sleep(0.08)
     kb = Controller()

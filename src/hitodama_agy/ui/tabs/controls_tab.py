@@ -56,6 +56,7 @@ def _run_ps_async(script: str) -> None:
                 capture_output=True,
                 timeout=8,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
 
     threading.Thread(target=_worker, daemon=True).start()

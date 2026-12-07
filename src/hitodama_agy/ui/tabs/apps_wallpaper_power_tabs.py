@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import ctypes
+import shutil
 import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QFileInfo, QSize, Qt
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
+    QFileIconProvider,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -54,13 +56,53 @@ def apply_wallpaper(image_path: str) -> bool:
         return False
 
 
+def resolve_app_icon(app_name: str, provider: QFileIconProvider) -> QIcon:
+    """Resolve the real Windows executable/shortcut icon for *app_name*."""
+    key = app_name.strip().lower()
+    special_paths: dict[str, list[Path]] = {
+        "steam": [Path(r"C:\Program Files (x86)\Steam\steam.exe")],
+        "edge": [
+            Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+        ],
+        "chrome": [Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")],
+        "discord": sorted(
+            (Path.home() / "AppData" / "Local" / "Discord").glob("app-*/Discord.exe"),
+            reverse=True,
+        ),
+        "youtube": [pc_actions.BRAVE_EXE],
+        "calculator": [Path(r"C:\Windows\System32\calc.exe")],
+        "powershell": [Path(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")],
+        "settings": [Path(r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe")],
+        "files": [Path(r"C:\Windows\explorer.exe")],
+    }
+    for cand in special_paths.get(key, []):
+        if cand.exists():
+            icon = provider.icon(QFileInfo(str(cand)))
+            if not icon.isNull():
+                return icon
+
+    if key in pc_actions.KNOWN_APPS:
+        exe = pc_actions.KNOWN_APPS[key][0]
+        p = Path(exe)
+        if p.exists():
+            return provider.icon(QFileInfo(str(p)))
+        found = shutil.which(exe)
+        if found:
+            return provider.icon(QFileInfo(found))
+
+    return provider.icon(QFileIconProvider.IconType.File)
+
+
 class AppsTab(QWidget):
-    """App launcher tab with search, Starred, Recent, and Applications sections."""
+    """App launcher tab with real Windows app icons, search, Starred, Recent, and Applications."""
 
     def __init__(self, starred: list[str] | None = None) -> None:
         super().__init__()
         self._starred = list(starred or ["chrome", "vscode", "terminal", "notepad"])
         self._recent: list[str] = []
+        self._icon_provider = QFileIconProvider()
+        self._icon_cache: dict[str, QIcon] = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -148,7 +190,14 @@ class AppsTab(QWidget):
         grid.setSpacing(6)
 
         for idx, name in enumerate(names):
-            btn = QPushButton(f"◆  {name.title()}")
+            display = name.replace("_", " ").title()
+            btn = QPushButton(f"  {display}")
+            icon = self._icon_cache.get(name)
+            if icon is None:
+                icon = resolve_app_icon(name, self._icon_provider)
+                self._icon_cache[name] = icon
+            btn.setIcon(icon)
+            btn.setIconSize(QSize(20, 20))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
                 f"""

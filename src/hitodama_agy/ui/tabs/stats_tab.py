@@ -1,8 +1,9 @@
-"""Stats tab matching Hitodama UI: CPU/GPU/RAM circular rings, Top apps, Disk, Uptime."""
+"""Stats tab matching Hitodama UI: native Win32 CPU/GPU/RAM rings, Top apps, Disk, Uptime."""
 
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes as wt
 import shutil
 import subprocess
 import threading
@@ -22,6 +23,11 @@ from hitodama_agy.ui.theme import (
     TILE_BG,
 )
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_TH32CS_SNAPPROCESS = 0x00000002
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_PROCESS_VM_READ = 0x0010
+
 
 class _MemoryStatusEx(ctypes.Structure):
     _fields_ = [
@@ -35,6 +41,112 @@ class _MemoryStatusEx(ctypes.Structure):
         ("ullAvailVirtual", ctypes.c_ulonglong),
         ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
     ]
+
+
+class _FileTime(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wt.DWORD), ("dwHighDateTime", wt.DWORD)]
+
+
+class _ProcessEntry32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wt.DWORD),
+        ("cntUsage", wt.DWORD),
+        ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wt.DWORD),
+        ("cntThreads", wt.DWORD),
+        ("th32ParentProcessID", wt.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wt.DWORD),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+class _ProcessMemoryCounters(ctypes.Structure):
+    _fields_ = [
+        ("cb", wt.DWORD),
+        ("PageFaultCount", wt.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+_prev_cpu_times: tuple[int, int, int] | None = None
+
+
+def _ft_to_int(ft: _FileTime) -> int:
+    return (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+
+
+def _sample_cpu_percent() -> int:
+    """Compute Windows CPU utilization via GetSystemTimes (zero subprocesses)."""
+    global _prev_cpu_times
+    try:
+        idle, kernel, user = _FileTime(), _FileTime(), _FileTime()
+        ok = ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+        )
+        if not ok:
+            return 0
+        cur = (_ft_to_int(idle), _ft_to_int(kernel), _ft_to_int(user))
+        prev = _prev_cpu_times
+        _prev_cpu_times = cur
+        if prev is None:
+            return 0
+        d_idle = cur[0] - prev[0]
+        d_total = (cur[1] - prev[1]) + (cur[2] - prev[2])
+        if d_total <= 0:
+            return 0
+        busy = max(0.0, float(d_total - d_idle))
+        return max(0, min(100, int((busy / d_total) * 100.0)))
+    except Exception:
+        return 0
+
+
+def _sample_top_apps(limit: int = 4) -> list[tuple[str, str]]:
+    """Enumerate top processes by working-set RAM using Win32 Toolhelp32 (zero PowerShell)."""
+    k32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+    snap = k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    if snap == -1 or snap == wt.HANDLE(-1).value:
+        return []
+    totals: dict[str, int] = {}
+    try:
+        entry = _ProcessEntry32W()
+        entry.dwSize = ctypes.sizeof(_ProcessEntry32W)
+        if not k32.Process32FirstW(snap, ctypes.byref(entry)):
+            return []
+        while True:
+            pid = int(entry.th32ProcessID)
+            exe = str(entry.szExeFile)
+            if pid > 4 and exe:
+                h = k32.OpenProcess(
+                    _PROCESS_QUERY_LIMITED_INFORMATION | _PROCESS_VM_READ, False, pid
+                )
+                if h:
+                    try:
+                        pmc = _ProcessMemoryCounters()
+                        pmc.cb = ctypes.sizeof(_ProcessMemoryCounters)
+                        if psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+                            name = exe.removesuffix(".exe").removesuffix(".EXE")[:16]
+                            totals[name] = totals.get(name, 0) + int(pmc.WorkingSetSize)
+                    finally:
+                        k32.CloseHandle(h)
+            if not k32.Process32NextW(snap, ctypes.byref(entry)):
+                break
+    except Exception:
+        return []
+    finally:
+        k32.CloseHandle(snap)
+
+    ranked = sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+    return [(name, f"{bytes_used // (1024 * 1024)} MB") for name, bytes_used in ranked]
 
 
 @dataclass
@@ -54,7 +166,7 @@ class SystemStatsSnapshot:
 
 
 def collect_system_stats() -> SystemStatsSnapshot:
-    """Collect Windows CPU, RAM, GPU, Disk C:, uptime, and top apps safely."""
+    """Collect Windows CPU, RAM, GPU, Disk C:, uptime, and top apps with zero console flashes."""
     snap = SystemStatsSnapshot(top_apps=[])
 
     # RAM via GlobalMemoryStatusEx
@@ -93,7 +205,7 @@ def collect_system_stats() -> SystemStatsSnapshot:
     except Exception:
         pass
 
-    # GPU via nvidia-smi if present
+    # GPU via nvidia-smi (CREATE_NO_WINDOW)
     try:
         res = subprocess.run(
             [
@@ -105,6 +217,7 @@ def collect_system_stats() -> SystemStatsSnapshot:
             text=True,
             timeout=2,
             check=False,
+            creationflags=_NO_WINDOW,
         )
         if res.returncode == 0 and res.stdout.strip():
             parts = res.stdout.strip().splitlines()[0].split(",")
@@ -114,35 +227,8 @@ def collect_system_stats() -> SystemStatsSnapshot:
     except Exception:
         pass
 
-    # CPU + Top apps via quick PowerShell CIM/Get-Process
-    try:
-        ps = (
-            "$cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property "
-            "LoadPercentage -Average).Average; "
-            "$apps = Get-Process | Sort-Object WorkingSet64 -Descending | "
-            "Select-Object -First 4 ProcessName,@{N='MB';E={[math]::Round($_.WorkingSet64/1MB)}}; "
-            'Write-Output "CPU:$([int]$cpu)"; '
-            'foreach ($a in $apps) { Write-Output "APP:$($a.ProcessName)|$($a.MB) MB" }'
-        )
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        apps: list[tuple[str, str]] = []
-        for line in res.stdout.splitlines():
-            line = line.strip()
-            if line.startswith("CPU:"):
-                snap.cpu_pct = max(0, min(100, int(line[4:].strip() or "0")))
-            elif line.startswith("APP:") and "|" in line:
-                name, mb = line[4:].split("|", 1)
-                apps.append((name.strip()[:16], mb.strip()))
-        snap.top_apps = apps
-    except Exception:
-        pass
-
+    snap.cpu_pct = _sample_cpu_percent()
+    snap.top_apps = _sample_top_apps(4)
     return snap
 
 
@@ -225,7 +311,6 @@ class StatsTab(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
 
-        # Row 1: 3 Gauge cards
         gauges = QHBoxLayout()
         gauges.setSpacing(8)
         self.card_cpu = RingGaugeCard("CPU", GOLD_ACCENT)
@@ -236,7 +321,6 @@ class StatsTab(QWidget):
         gauges.addWidget(self.card_ram)
         root.addLayout(gauges)
 
-        # Row 2: Top apps + Disk / Uptime
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
 

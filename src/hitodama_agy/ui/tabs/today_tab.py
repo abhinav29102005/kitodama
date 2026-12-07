@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+import threading
+import urllib.request
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -28,6 +31,10 @@ from hitodama_agy.ui.theme import (
     TILE_SUB_BG,
     make_transparent_scroll,
 )
+
+
+class _WeatherBridge(QObject):
+    loaded = Signal(str, str)
 
 
 class PomodoroRing(QWidget):
@@ -129,17 +136,17 @@ class TodayTab(QWidget):
         sun = QLabel("☀")
         sun.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sun.setStyleSheet(f"color: {GOLD_ACCENT}; font-size: 18px; border: none;")
-        temp = QLabel("32°C")
-        temp.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        temp.setStyleSheet(
+        self.weather_temp = QLabel("—°C")
+        self.weather_temp.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.weather_temp.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 15px; font-weight: 700; border: none;"
         )
-        cond = QLabel("Mostly clear")
-        cond.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cond.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
+        self.weather_cond = QLabel("Local weather")
+        self.weather_cond.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.weather_cond.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
         w_lay.addWidget(sun)
-        w_lay.addWidget(temp)
-        w_lay.addWidget(cond)
+        w_lay.addWidget(self.weather_temp)
+        w_lay.addWidget(self.weather_cond)
         col1.addWidget(weather_card, 2)
         root.addLayout(col1)
 
@@ -312,12 +319,38 @@ class TodayTab(QWidget):
         td_lay.addLayout(add_row)
         root.addWidget(todo_card, 2)
 
+        self._weather_bridge = _WeatherBridge()
+        self._weather_bridge.loaded.connect(self._apply_weather)
+        self._fetch_weather_async()
+
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._tick_second)
         self._clock_timer.start(1000)
 
         self._set_pomodoro(default_pomodoro_min)
         self.refresh_data()
+
+    def _fetch_weather_async(self) -> None:
+        def _worker() -> None:
+            try:
+                req = urllib.request.Request(
+                    "https://wttr.in/?format=j1",
+                    headers={"User-Agent": "Kitodama/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                cur = data["current_condition"][0]
+                temp_c = f"{cur['temp_C']}°C"
+                desc = str(cur["weatherDesc"][0]["value"])[:16]
+                self._weather_bridge.loaded.emit(temp_c, desc)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_weather(self, temp_c: str, desc: str) -> None:
+        self.weather_temp.setText(temp_c)
+        self.weather_cond.setText(desc)
 
     def _tick_second(self) -> None:
         now = dt.datetime.now()

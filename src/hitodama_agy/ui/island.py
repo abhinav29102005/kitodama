@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QGuiApplication,
@@ -426,6 +426,8 @@ class KitodamaIsland(QWidget):
             self.pill_bar.hide()
             self.panel.show()
             self.today_tab.refresh_data()
+            self.raise_()
+            self.activateWindow()
         else:
             self.panel.hide()
             self.pill_bar.show()
@@ -454,6 +456,17 @@ class KitodamaIsland(QWidget):
         self.settings = new_settings
         self.settings_changed.emit(new_settings)
         self.set_status("Loadout saved")
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Minimize back to top notch when tapping/clicking anywhere outside on screen."""
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and not self.isActiveWindow()
+            and self._expanded
+            and not self.settings.pinned
+        ):
+            self.set_expanded(False)
+        super().changeEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
@@ -493,8 +506,8 @@ class KitodamaIsland(QWidget):
                 self.settings.island_x = self.x() + self.width() // 2
                 self.settings.island_y = max(0, self.y())
                 self.settings.save()
-            elif not self._expanded:
-                self.set_expanded(True)
+            else:
+                self.set_expanded(not self._expanded)
             event.accept()
             return
         super().mouseReleaseEvent(event)
