@@ -1,0 +1,86 @@
+"""Local push-to-talk microphone capture and faster-whisper transcription."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+import numpy as np
+import sounddevice as sd
+from faster_whisper import WhisperModel
+
+
+class LocalWhisperSTT:
+    """Push-to-talk audio recorder backed by faster-whisper."""
+
+    def __init__(self, model_size: str = "base.en", sample_rate: int = 16000) -> None:
+        self.model_size = model_size
+        self.sample_rate = sample_rate
+        self._model: WhisperModel | None = None
+        self._model_lock = threading.Lock()
+        self._frames: list[np.ndarray[Any, Any]] = []
+        self._stream: sd.InputStream | None = None
+        self._recording = False
+
+    def _ensure_model(self) -> WhisperModel:
+        with self._model_lock:
+            if self._model is None:
+                try:
+                    self._model = WhisperModel(
+                        self.model_size, device="cuda", compute_type="float16"
+                    )
+                except Exception:
+                    self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+            return self._model
+
+    @property
+    def is_recording(self) -> bool:
+        """Return whether microphone capture is currently active."""
+        return self._recording
+
+    def start_recording(self) -> None:
+        """Start capturing mono 16kHz audio frames from the default microphone."""
+        if self._recording:
+            return
+        self._frames = []
+        self._recording = True
+
+        def _callback(
+            indata: np.ndarray[Any, Any],
+            frames: int,
+            time_info: Any,
+            status: sd.CallbackFlags,
+        ) -> None:
+            del frames, time_info, status
+            if self._recording:
+                self._frames.append(indata.copy())
+
+        self._stream = sd.InputStream(
+            samplerate=self.sample_rate,
+            channels=1,
+            dtype="float32",
+            callback=_callback,
+        )
+        self._stream.start()
+
+    def stop_and_transcribe(self) -> str:
+        """Stop recording and return the transcribed text."""
+        if not self._recording:
+            return ""
+        self._recording = False
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
+
+        if not self._frames:
+            return ""
+
+        audio = np.concatenate(self._frames, axis=0).reshape(-1)
+        if audio.size < int(self.sample_rate * 0.2):
+            return ""
+
+        model = self._ensure_model()
+        segments, _ = model.transcribe(audio, vad_filter=True, beam_size=1)
+        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+        return text
