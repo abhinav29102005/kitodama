@@ -174,12 +174,12 @@ class KitodamaApp:
             self.bridge.sig_error.emit(f"Microphone error: {exc}")
 
     def _watch_voice_silence(self) -> None:
-        """Auto-send a Voice Mode turn after speech + 1.3s pause (or 15s max)."""
+        """Auto-send a Voice Mode turn after speech + 0.75s pause (or 10s max)."""
         started = time.monotonic()
         while self.stt.is_recording and self._voice_mode_session:
-            time.sleep(0.15)
+            time.sleep(0.08)
             sil = self.stt.silence_seconds_after_speech()
-            if (sil is not None and sil >= 1.3) or (time.monotonic() - started >= 15.0):
+            if (sil is not None and sil >= 0.75) or (time.monotonic() - started >= 10.0):
                 self.bridge.sig_voice_turn_ready.emit()
                 return
 
@@ -303,6 +303,10 @@ class KitodamaApp:
             self.server.start()
         except Exception as exc:
             logger.warning("Lazy CLI warmup deferred: %s", exc)
+        try:
+            self.stt.warmup()
+        except Exception as exc:
+            logger.warning("Whisper warmup deferred: %s", exc)
 
     def shutdown(self) -> None:
         """Cleanly shut down hotkeys, scheduler, HTTP server, and agy ACP server."""

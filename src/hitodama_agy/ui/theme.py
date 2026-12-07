@@ -187,7 +187,7 @@ class KitodamaSettings:
     island_y: int = 0
     model: str = "gemini-4-hydrogen-medium"
     personality: str = "Direct"
-    whisper_model: str = "base.en"
+    whisper_model: str = "tiny.en"
     pomodoro_minutes: int = 5
     dnd_enabled: bool = False
     starred_apps: list[str] = field(

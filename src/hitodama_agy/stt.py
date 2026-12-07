@@ -11,10 +11,33 @@ import sounddevice as sd
 from faster_whisper import WhisperModel
 
 
-class LocalWhisperSTT:
-    """Push-to-talk audio recorder backed by faster-whisper."""
+def resolve_system_mic_index() -> int | None:
+    """Return the built-in Windows system microphone index (ignoring Bluetooth/virtual mics)."""
+    try:
+        devices = sd.query_devices()
+        skip = ("headset", "hands-free", "soundcore", "steam", "stereo mix", "bth", "airpods")
+        # Prefer MME/DirectSound built-in Microphone Array
+        for idx, dev in enumerate(devices):
+            if int(dev.get("max_input_channels", 0)) <= 0:
+                continue
+            name = str(dev.get("name", "")).lower()
+            if any(bad in name for bad in skip):
+                continue
+            if "microphone array" in name or "intel" in name or "realtek" in name:
+                return idx
+        # Fallback to Windows default input device if it is not Bluetooth/virtual
+        default_in = sd.default.device[0]
+        if isinstance(default_in, int) and default_in >= 0:
+            return default_in
+    except Exception:
+        pass
+    return None
 
-    def __init__(self, model_size: str = "base.en", sample_rate: int = 16000) -> None:
+
+class LocalWhisperSTT:
+    """Push-to-talk & continuous Voice Mode recorder backed by faster-whisper."""
+
+    def __init__(self, model_size: str = "tiny.en", sample_rate: int = 16000) -> None:
         self.model_size = model_size
         self.sample_rate = sample_rate
         self._model: WhisperModel | None = None
@@ -24,6 +47,12 @@ class LocalWhisperSTT:
         self._recording = False
         self._heard_speech = False
         self._last_speech_ts = 0.0
+        self._noise_floor = 0.008
+        self._start_ts = 0.0
+
+    def warmup(self) -> None:
+        """Pre-load the Whisper model in the background so Voice Mode is instant."""
+        self._ensure_model()
 
     def _ensure_model(self, force_cpu: bool = False) -> WhisperModel:
         with self._model_lock:
@@ -55,7 +84,7 @@ class LocalWhisperSTT:
         return self._recording
 
     def start_recording(self) -> None:
-        """Start capturing mono 16kHz audio frames from the default microphone."""
+        """Start capturing mono 16kHz audio exclusively from the built-in system microphone."""
         if self._recording:
             return
         import time
@@ -63,7 +92,10 @@ class LocalWhisperSTT:
         self._frames = []
         self._recording = True
         self._heard_speech = False
-        self._last_speech_ts = time.monotonic()
+        self._noise_floor = 0.008
+        self._start_ts = time.monotonic()
+        self._last_speech_ts = self._start_ts
+        mic_idx = resolve_system_mic_index()
 
         def _callback(
             indata: np.ndarray[Any, Any],
@@ -76,14 +108,21 @@ class LocalWhisperSTT:
                 chunk = indata.copy()
                 self._frames.append(chunk)
                 rms = float(np.sqrt(np.mean(np.square(chunk))))
-                if rms > 0.012:
+                elapsed = time.monotonic() - self._start_ts
+                if elapsed < 0.25:
+                    self._noise_floor = max(self._noise_floor, rms * 1.4)
+                    return
+                thresh = max(0.016, min(0.065, self._noise_floor * 2.2))
+                if rms > thresh:
                     self._heard_speech = True
                     self._last_speech_ts = time.monotonic()
 
         self._stream = sd.InputStream(
+            device=mic_idx,
             samplerate=self.sample_rate,
             channels=1,
             dtype="float32",
+            blocksize=1024,
             callback=_callback,
         )
         self._stream.start()
@@ -124,12 +163,24 @@ class LocalWhisperSTT:
 
         model = self._ensure_model()
         try:
-            segments, _ = model.transcribe(audio, vad_filter=False, beam_size=1)
+            segments, _ = model.transcribe(
+                audio,
+                vad_filter=False,
+                beam_size=1,
+                best_of=1,
+                condition_on_previous_text=False,
+            )
             seg_list = list(segments)
         except Exception as exc:
             if "cublas" in str(exc).lower() or "cuda" in str(exc).lower():
                 model = self._ensure_model(force_cpu=True)
-                segments, _ = model.transcribe(audio, vad_filter=False, beam_size=1)
+                segments, _ = model.transcribe(
+                    audio,
+                    vad_filter=False,
+                    beam_size=1,
+                    best_of=1,
+                    condition_on_previous_text=False,
+                )
                 seg_list = list(segments)
             else:
                 raise

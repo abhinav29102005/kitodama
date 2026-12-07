@@ -13,7 +13,7 @@ from hitodama_agy import pc_actions
 from hitodama_agy.agy_server import AgyCliServer, find_agy_executable
 from hitodama_agy.hivemind import HiveMindStore
 from hitodama_agy.scheduler import RoutineScheduler
-from hitodama_agy.stt import LocalWhisperSTT
+from hitodama_agy.stt import LocalWhisperSTT, resolve_system_mic_index
 from hitodama_agy.ui.island import KitodamaIsland
 from hitodama_agy.ui.overlay import crop_screenshot
 from hitodama_agy.ui.tabs.device_media import collect_device_media
@@ -103,9 +103,11 @@ def test_island_offscreen_ui(tmp_path: Path) -> None:
 
 
 def test_stt_cpu_fallback_and_transcribe() -> None:
-    """Verify faster-whisper loads & transcribes on CPU without cublas64_12.dll errors."""
+    """Verify system mic selection and faster-whisper CPU transcription without CUDA errors."""
     import numpy as np
 
+    mic_idx = resolve_system_mic_index()
+    assert mic_idx is None or mic_idx >= 0
     stt = LocalWhisperSTT(model_size="tiny.en")
     model = stt._ensure_model()
     assert model is not None
