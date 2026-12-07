@@ -8,7 +8,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hitodama_agy.ui.tabs.device_media import DeviceMediaSnapshot, collect_device_media
 from hitodama_agy.ui.theme import (
     BORDER_SUBTLE,
     GOLD_ACCENT,
@@ -156,8 +157,12 @@ class ControlTile(QPushButton):
             )
 
 
+class _DeviceMediaBridge(QObject):
+    updated = Signal(object)
+
+
 class ControlsTab(QWidget):
-    """Kitodama Controls tab: quick tiles, thermal pills, volume slider, and media bar."""
+    """Kitodama Controls tab: live device tiles, thermal & battery, volume slider, GSMTC media."""
 
     def __init__(
         self,
@@ -169,6 +174,10 @@ class ControlsTab(QWidget):
         self.on_thermal_mode = on_thermal_mode
         self.on_toggle_dnd = on_toggle_dnd
         self._playing = False
+        self._polling = False
+        self._audio_name = "Speakers"
+        self._bridge = _DeviceMediaBridge()
+        self._bridge.updated.connect(self._apply_snapshot)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -182,7 +191,7 @@ class ControlsTab(QWidget):
         self.tile_wifi.toggled.connect(self._on_wifi_toggled)
 
         self.tile_bt = ControlTile("bluetooth", "Bluetooth", "On", active=True)
-        self.tile_bt.toggled.connect(lambda on: self.tile_bt.set_subtitle("On" if on else "Off"))
+        self.tile_bt.toggled.connect(self._on_bt_toggled)
 
         self.tile_audio = ControlTile("speaker", "Speakers", "Default Output", active=True)
         self.tile_audio.toggled.connect(self._on_audio_toggled)
@@ -223,7 +232,12 @@ class ControlsTab(QWidget):
             t_lbl.setStyleSheet(
                 f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
             )
+            self.battery_lbl = QLabel("")
+            self.battery_lbl.setStyleSheet(
+                f"color: {GOLD_ACCENT}; font-size: 11px; font-weight: 600; border: none;"
+            )
             t_lay.addWidget(t_lbl)
+            t_lay.addWidget(self.battery_lbl)
             t_lay.addStretch(1)
 
             self._thermal_btns: dict[str, QPushButton] = {}
@@ -352,7 +366,7 @@ class ControlsTab(QWidget):
         self.btn_prev = QPushButton("⏮")
         self.btn_prev.setFixedSize(30, 30)
         self.btn_prev.setStyleSheet(btn_style)
-        self.btn_prev.clicked.connect(lambda: _send_vk(_VK_MEDIA_PREV_TRACK))
+        self.btn_prev.clicked.connect(self._prev_media)
 
         self.btn_play = QPushButton("▶")
         self.btn_play.setFixedSize(34, 34)
@@ -374,13 +388,18 @@ class ControlsTab(QWidget):
         self.btn_next = QPushButton("⏭")
         self.btn_next.setFixedSize(30, 30)
         self.btn_next.setStyleSheet(btn_style)
-        self.btn_next.clicked.connect(lambda: _send_vk(_VK_MEDIA_NEXT_TRACK))
+        self.btn_next.clicked.connect(self._next_media)
 
         m_lay.addWidget(self.btn_prev)
         m_lay.addWidget(self.btn_play)
         m_lay.addWidget(self.btn_next)
         root.addWidget(media_card)
         root.addStretch(1)
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.timeout.connect(self._poll_if_visible)
+        self._poll_timer.start(5000)
+        self.refresh_async()
 
     @staticmethod
     def _thermal_btn_style(active: bool) -> str:
@@ -410,9 +429,14 @@ class ControlsTab(QWidget):
         if not on:
             _run_ps_async("Start-Process ms-settings:network-wifi")
 
+    def _on_bt_toggled(self, on: bool) -> None:
+        self.tile_bt.set_subtitle("On" if on else "Opened Settings")
+        if not on:
+            _run_ps_async("Start-Process ms-settings:bluetooth")
+
     def _on_audio_toggled(self, on: bool) -> None:
         _send_vk(_VK_VOLUME_MUTE)
-        self.tile_audio.set_subtitle("Default Output" if on else "Muted")
+        self.tile_audio.set_subtitle(self._audio_name if on else "Muted")
 
     def _on_dnd_toggled(self, on: bool) -> None:
         self.tile_dnd.set_subtitle("On" if on else "Off")
@@ -432,7 +456,77 @@ class ControlsTab(QWidget):
             f"-Name AppsUseLightTheme -Value {val}"
         )
 
+    def _prev_media(self) -> None:
+        _send_vk(_VK_MEDIA_PREV_TRACK)
+        QTimer.singleShot(350, self.refresh_async)
+
+    def _next_media(self) -> None:
+        _send_vk(_VK_MEDIA_NEXT_TRACK)
+        QTimer.singleShot(350, self.refresh_async)
+
     def _toggle_media_play(self) -> None:
         _send_vk(_VK_MEDIA_PLAY_PAUSE)
         self._playing = not self._playing
+        self.btn_play.setText("❚❚" if self._playing else "▶")
+        QTimer.singleShot(350, self.refresh_async)
+
+    def _poll_if_visible(self) -> None:
+        if self.isVisible():
+            self.refresh_async()
+
+    def refresh_async(self) -> None:
+        if self._polling:
+            return
+        self._polling = True
+
+        def _worker() -> None:
+            try:
+                snap = collect_device_media()
+                self._bridge.updated.emit(snap)
+            finally:
+                self._polling = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_snapshot(self, snap: DeviceMediaSnapshot) -> None:
+        # Wi-Fi
+        self.tile_wifi.blockSignals(True)
+        self.tile_wifi.setChecked(snap.wifi_connected)
+        self.tile_wifi._apply_style(snap.wifi_connected)
+        self.tile_wifi.blockSignals(False)
+        wifi_sub = (
+            f"{snap.wifi_ssid[:14]} · {snap.wifi_signal}"
+            if snap.wifi_connected and snap.wifi_signal
+            else snap.wifi_ssid[:18]
+        )
+        self.tile_wifi.set_subtitle(wifi_sub)
+
+        # Bluetooth
+        self.tile_bt.blockSignals(True)
+        self.tile_bt.setChecked(snap.bt_on)
+        self.tile_bt._apply_style(snap.bt_on)
+        self.tile_bt.blockSignals(False)
+        self.tile_bt.set_subtitle(snap.bt_label)
+
+        # Audio Device
+        self._audio_name = snap.audio_name
+        if self.tile_audio.isChecked():
+            self.tile_audio.set_subtitle(snap.audio_name)
+
+        # Dark Mode
+        self.tile_dark.blockSignals(True)
+        self.tile_dark.setChecked(snap.dark_mode)
+        self.tile_dark._apply_style(snap.dark_mode)
+        self.tile_dark.blockSignals(False)
+        self.tile_dark.set_subtitle("Dark" if snap.dark_mode else "Light")
+
+        # Battery
+        if hasattr(self, "battery_lbl") and snap.battery_pct is not None:
+            plug = "AC" if snap.battery_plugged else "Bat"
+            self.battery_lbl.setText(f"· {plug} {snap.battery_pct}%")
+
+        # GSMTC System Media
+        self.media_title.setText(snap.media_title[:38])
+        self.media_sub.setText(snap.media_artist[:44])
+        self._playing = snap.media_playing
         self.btn_play.setText("❚❚" if self._playing else "▶")

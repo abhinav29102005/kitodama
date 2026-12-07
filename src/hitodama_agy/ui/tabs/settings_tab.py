@@ -138,10 +138,9 @@ class SettingsTab(QWidget):
 
         c_lay.addWidget(self._muted_lbl("Isolated agy Model"), 0, 0)
         self.model_combo = QComboBox()
-        self.model_combo.addItems(
-            ["gemini-4-hydrogen-high", "gemini-4-hydrogen-low", "gemini-2.5-pro"]
-        )
-        self.model_combo.setCurrentText(self.settings.model)
+        self.model_combo.addItems(["gemini-4-hydrogen-medium"])
+        self.model_combo.setCurrentText("gemini-4-hydrogen-medium")
+        self.model_combo.setEnabled(False)
         self.model_combo.setStyleSheet(combo_style)
         c_lay.addWidget(self.model_combo, 0, 1)
 

@@ -185,7 +185,7 @@ class KitodamaSettings:
     pinned: bool = False
     island_x: int | None = None
     island_y: int = 0
-    model: str = "gemini-4-hydrogen-high"
+    model: str = "gemini-4-hydrogen-medium"
     personality: str = "Direct"
     whisper_model: str = "base.en"
     pomodoro_minutes: int = 5

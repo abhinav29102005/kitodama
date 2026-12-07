@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import threading
 from typing import Any
 
@@ -22,15 +23,28 @@ class LocalWhisperSTT:
         self._stream: sd.InputStream | None = None
         self._recording = False
 
-    def _ensure_model(self) -> WhisperModel:
+    def _ensure_model(self, force_cpu: bool = False) -> WhisperModel:
         with self._model_lock:
+            if force_cpu:
+                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+                return self._model
             if self._model is None:
+                has_cublas = False
                 try:
-                    self._model = WhisperModel(
-                        self.model_size, device="cuda", compute_type="float16"
-                    )
-                except Exception:
-                    self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+                    ctypes.WinDLL("cublas64_12.dll")
+                    has_cublas = True
+                except OSError:
+                    has_cublas = False
+
+                if has_cublas:
+                    try:
+                        self._model = WhisperModel(
+                            self.model_size, device="cuda", compute_type="float16"
+                        )
+                        return self._model
+                    except Exception:
+                        pass
+                self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
             return self._model
 
     @property
@@ -81,6 +95,15 @@ class LocalWhisperSTT:
             return ""
 
         model = self._ensure_model()
-        segments, _ = model.transcribe(audio, vad_filter=True, beam_size=1)
-        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+        try:
+            segments, _ = model.transcribe(audio, vad_filter=True, beam_size=1)
+            seg_list = list(segments)
+        except Exception as exc:
+            if "cublas" in str(exc).lower() or "cuda" in str(exc).lower():
+                model = self._ensure_model(force_cpu=True)
+                segments, _ = model.transcribe(audio, vad_filter=True, beam_size=1)
+                seg_list = list(segments)
+            else:
+                raise
+        text = " ".join(seg.text.strip() for seg in seg_list if seg.text.strip()).strip()
         return text

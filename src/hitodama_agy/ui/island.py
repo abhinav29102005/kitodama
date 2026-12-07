@@ -461,7 +461,9 @@ class KitodamaIsland(QWidget):
                     f"QPushButton:hover {{ color: {TEXT_PRIMARY}; }}"
                 )
         self.btn_settings.setStyleSheet(self._circle_btn_style(index == 8))
-        if index == 1:
+        if index == 0:
+            self.controls_tab.refresh_async()
+        elif index == 1:
             self.today_tab.refresh_data()
         elif index == 2:
             self.stats_tab.refresh_async()

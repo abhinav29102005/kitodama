@@ -20,7 +20,7 @@ from hitodama_agy.hivemind import HiveMindStore
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gemini-4-hydrogen-high"
+DEFAULT_MODEL = "gemini-4-hydrogen-medium"
 DEFAULT_APP_DATA_DIR = "hitodama-agy-cli"
 DEFAULT_HTTP_PORT = 4790
 

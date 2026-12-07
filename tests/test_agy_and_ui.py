@@ -13,8 +13,10 @@ from hitodama_agy import pc_actions
 from hitodama_agy.agy_server import AgyCliServer, find_agy_executable
 from hitodama_agy.hivemind import HiveMindStore
 from hitodama_agy.scheduler import RoutineScheduler
+from hitodama_agy.stt import LocalWhisperSTT
 from hitodama_agy.ui.island import KitodamaIsland
 from hitodama_agy.ui.overlay import crop_screenshot
+from hitodama_agy.ui.tabs.device_media import collect_device_media
 from hitodama_agy.ui.theme import PURE_BLACK, KitodamaSettings
 
 
@@ -90,8 +92,32 @@ def test_island_offscreen_ui(tmp_path: Path) -> None:
     assert island._cursor_near_edge(QPoint(640, 10)) is True
     assert island._cursor_near_edge(QPoint(640, 500)) is False
 
+    island.set_voice_listening(True)
+    assert island.btn_voice_mode.isChecked() is True
+    assert "Stop Voice" in island.btn_voice_mode.text()
+    island.set_voice_listening(False)
+    assert island.btn_voice_mode.isChecked() is False
+
     island.close()
     del app
+
+
+def test_stt_cpu_fallback_and_transcribe() -> None:
+    """Verify faster-whisper loads & transcribes on CPU without cublas64_12.dll errors."""
+    import numpy as np
+
+    stt = LocalWhisperSTT(model_size="tiny.en")
+    model = stt._ensure_model()
+    assert model is not None
+    silence = np.zeros(16000, dtype=np.float32)
+    segments, _ = model.transcribe(silence, vad_filter=True, beam_size=1)
+    assert isinstance(list(segments), list)
+
+
+def test_device_media_snapshot() -> None:
+    snap = collect_device_media()
+    assert isinstance(snap.audio_name, str) and len(snap.audio_name) > 0
+    assert isinstance(snap.wifi_ssid, str)
 
 
 def test_agy_cli_server_headless_roundtrip(tmp_path: Path) -> None:

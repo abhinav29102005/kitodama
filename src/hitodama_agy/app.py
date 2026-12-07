@@ -47,7 +47,8 @@ class HitodamaApp:
 
         self.store = HiveMindStore()
         self.settings = KitodamaSettings.load()
-        self.server = AgyCliServer(store=self.store, model=self.settings.model)
+        self.settings.model = "gemini-4-hydrogen-medium"
+        self.server = AgyCliServer(store=self.store, model="gemini-4-hydrogen-medium")
         self.stt = LocalWhisperSTT(model_size=self.settings.whisper_model)
         self.bridge = AppBridge()
 
