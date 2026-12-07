@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hitodama-agy"
+version = "0.1.0"
+description = "Hitodama-style Windows voice & Circle-to-Ask desktop companion backed by a dedicated Antigravity CLI (agy acp) server and shared MCP Hive Mind"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "apscheduler>=3.10.4",
+    "faster-whisper>=1.1.0",
+    "mcp>=1.2.0",
+    "numpy>=1.26.4",
+    "Pillow>=10.4.0",
+    "pydantic>=2.7.0",
+    "pynput>=1.7.7",
+    "PySide6>=6.7.0",
+    "sounddevice>=0.4.6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy>=1.13.0",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+    "types-Pillow>=10.2.0",
+]
+
+[project.scripts]
+hitodama-agy = "hitodama_agy.app:main"
+hitodama-mcp = "hitodama_agy.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hitodama_agy"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
