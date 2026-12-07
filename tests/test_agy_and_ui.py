@@ -85,6 +85,11 @@ def test_island_offscreen_ui(tmp_path: Path) -> None:
     island.today_tab._set_pomodoro(10)
     assert island.today_tab.pomo_readout.text() == "0 h   10 min"
 
+    from PySide6.QtCore import QPoint
+
+    assert island._cursor_near_edge(QPoint(640, 10)) is True
+    assert island._cursor_near_edge(QPoint(640, 500)) is False
+
     island.close()
     del app
 

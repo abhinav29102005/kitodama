@@ -130,11 +130,22 @@ class KitodamaIsland(QWidget):
         self._current_tab_idx = 0
         self._busy = False
         self._voice_mode_active = False
+        self._edge_hidden = False
 
         self._leave_timer = QTimer(self)
         self._leave_timer.setSingleShot(True)
         self._leave_timer.setInterval(350)
         self._leave_timer.timeout.connect(self._maybe_minimize_on_leave)
+
+        self._edge_hide_timer = QTimer(self)
+        self._edge_hide_timer.setSingleShot(True)
+        self._edge_hide_timer.setInterval(900)
+        self._edge_hide_timer.timeout.connect(self._hide_to_edge)
+
+        self._proximity_timer = QTimer(self)
+        self._proximity_timer.setInterval(120)
+        self._proximity_timer.timeout.connect(self._check_edge_proximity)
+        self._proximity_timer.start()
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -462,8 +473,12 @@ class KitodamaIsland(QWidget):
     def set_expanded(self, expanded: bool) -> None:
         if self._expanded == expanded:
             return
+        if expanded and self._edge_hidden:
+            self._reveal_from_edge()
         self._expanded = expanded
         if expanded:
+            self._edge_hide_timer.stop()
+            self.setWindowOpacity(1.0)
             self.pill_bar.hide()
             self.panel.show()
             self.today_tab.refresh_data()
@@ -472,12 +487,53 @@ class KitodamaIsland(QWidget):
         else:
             self.panel.hide()
             self.pill_bar.show()
+            if not self._cursor_near_edge(QCursor.pos()):
+                self._edge_hide_timer.start()
 
         target = self._target_geometry(expanded)
         self._anim.stop()
         self._anim.setStartValue(self.geometry())
         self._anim.setEndValue(target)
         self._anim.start()
+
+    def _cursor_near_edge(self, pos: QPoint) -> bool:
+        geom = self._screen_rect()
+        cx = self._current_anchor_center_x(geom)
+        w, h = self._collapsed_size
+        top_y = max(geom.top(), self.settings.island_y)
+        return abs(pos.x() - cx) <= (w // 2 + 55) and (top_y - 8) <= pos.y() <= (top_y + h + 28)
+
+    def _hide_to_edge(self) -> None:
+        if self._expanded or self.settings.pinned or self._busy or self._voice_mode_active:
+            return
+        if self._cursor_near_edge(QCursor.pos()):
+            return
+        self._edge_hidden = True
+        self.setWindowOpacity(0.0)
+
+    def _reveal_from_edge(self) -> None:
+        if not self._edge_hidden:
+            return
+        self._edge_hidden = False
+        self.setWindowOpacity(1.0)
+        self.raise_()
+
+    def _check_edge_proximity(self) -> None:
+        if self._expanded:
+            return
+        near = self._cursor_near_edge(QCursor.pos())
+        if near:
+            self._edge_hide_timer.stop()
+            if self._edge_hidden:
+                self._reveal_from_edge()
+        elif (
+            not self._edge_hidden
+            and not self._edge_hide_timer.isActive()
+            and not self.settings.pinned
+            and not self._busy
+            and not self._voice_mode_active
+        ):
+            self._edge_hide_timer.start()
 
     def _toggle_pin(self) -> None:
         self.settings.pinned = not self.settings.pinned
@@ -556,7 +612,12 @@ class KitodamaIsland(QWidget):
         delta = event.angleDelta().y()
         if delta < 0 and not self._expanded:
             self.set_expanded(True)
-        elif delta > 0 and self._expanded and not self.settings.pinned:
+        elif (
+            delta > 0
+            and self._expanded
+            and not self.settings.pinned
+            and not self._cursor_inside_kitodama()
+        ):
             self.set_expanded(False)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -590,8 +651,8 @@ class KitodamaIsland(QWidget):
                 self.settings.island_x = self.x() + self.width() // 2
                 self.settings.island_y = max(0, self.y())
                 self.settings.save()
-            else:
-                self.set_expanded(not self._expanded)
+            elif not self._expanded:
+                self.set_expanded(True)
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -613,6 +674,7 @@ class KitodamaIsland(QWidget):
         if status:
             self.set_status(status)
         if busy:
+            self._reveal_from_edge()
             self.response_view.clear()
             self.response_view.show()
             if not self._expanded:
