@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -413,12 +414,19 @@ class KitodamaIsland(QWidget):
         panel_lay.addWidget(ask_bar)
 
         self.panel.hide()
+        self._panel_opacity = QGraphicsOpacityEffect(self.panel)
+        self._panel_opacity.setOpacity(1.0)
+        self.panel.setGraphicsEffect(self._panel_opacity)
         shell_layout.addWidget(self.panel, 1)
         root.addWidget(self.shell)
 
         self._anim = QPropertyAnimation(self, b"geometry")
-        self._anim.setDuration(260)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutQuint)
+        self._anim.setDuration(320)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutExpo)
+
+        self._panel_fade = QPropertyAnimation(self._panel_opacity, b"opacity")
+        self._panel_fade.setDuration(240)
+        self._panel_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity")
         self._fade_anim.setDuration(220)
@@ -503,13 +511,23 @@ class KitodamaIsland(QWidget):
             self._fade_anim.stop()
             self.setWindowOpacity(1.0)
             self.pill_bar.hide()
+            self._panel_opacity.setOpacity(0.0)
             self.panel.show()
             self.today_tab.refresh_data()
             self.raise_()
             self.activateWindow()
+            self._anim.setDuration(320)
+            self._anim.setEasingCurve(QEasingCurve.Type.OutExpo)
+            self._panel_fade.stop()
+            self._panel_fade.setStartValue(0.0)
+            self._panel_fade.setEndValue(1.0)
+            self._panel_fade.start()
         else:
+            self._panel_fade.stop()
             self.panel.hide()
             self.pill_bar.show()
+            self._anim.setDuration(250)
+            self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
             if not self._cursor_near_edge(QCursor.pos()):
                 self._edge_hide_timer.start()
 

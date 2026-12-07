@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import os
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from hitodama_agy.ui.theme import (
     BORDER_SUBTLE,
@@ -109,8 +111,8 @@ def _sample_cpu_percent() -> int:
         return 0
 
 
-def _sample_top_apps(limit: int = 4) -> list[tuple[str, str]]:
-    """Enumerate top processes by working-set RAM using Win32 Toolhelp32 (zero PowerShell)."""
+def _sample_top_apps(limit: int = 5) -> list[tuple[str, int]]:
+    """Enumerate top processes by working-set MB using Win32 Toolhelp32 (zero PowerShell)."""
     k32 = ctypes.windll.kernel32
     psapi = ctypes.windll.psapi
     snap = k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
@@ -134,7 +136,7 @@ def _sample_top_apps(limit: int = 4) -> list[tuple[str, str]]:
                         pmc = _ProcessMemoryCounters()
                         pmc.cb = ctypes.sizeof(_ProcessMemoryCounters)
                         if psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
-                            name = exe.removesuffix(".exe").removesuffix(".EXE")[:16]
+                            name = exe.removesuffix(".exe").removesuffix(".EXE")[:18]
                             totals[name] = totals.get(name, 0) + int(pmc.WorkingSetSize)
                     finally:
                         k32.CloseHandle(h)
@@ -146,7 +148,47 @@ def _sample_top_apps(limit: int = 4) -> list[tuple[str, str]]:
         k32.CloseHandle(snap)
 
     ranked = sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:limit]
-    return [(name, f"{bytes_used // (1024 * 1024)} MB") for name, bytes_used in ranked]
+    return [(name, bytes_used // (1024 * 1024)) for name, bytes_used in ranked]
+
+
+_prev_net: tuple[float, int, int] | None = None
+
+
+def _sample_net_kbps() -> tuple[float, float]:
+    """Compute aggregate IPv4 download/upload KB/s via iphlpapi GetIfTable."""
+    global _prev_net
+    try:
+        iphlp = ctypes.windll.iphlpapi
+        buf_size = wt.DWORD(0)
+        iphlp.GetIfTable(None, ctypes.byref(buf_size), False)
+        if buf_size.value <= 0:
+            return 0.0, 0.0
+        buf = ctypes.create_string_buffer(buf_size.value)
+        if iphlp.GetIfTable(buf, ctypes.byref(buf_size), False) != 0:
+            return 0.0, 0.0
+        num_entries = int.from_bytes(buf.raw[:4], "little")
+        row_size = 860
+        rx, tx = 0, 0
+        for i in range(min(num_entries, 32)):
+            off = 4 + i * row_size
+            if off + 580 > len(buf.raw):
+                break
+            if_type = int.from_bytes(buf.raw[off + 516 : off + 520], "little")
+            if if_type == 24:
+                continue
+            rx += int.from_bytes(buf.raw[off + 552 : off + 556], "little")
+            tx += int.from_bytes(buf.raw[off + 576 : off + 580], "little")
+        now = time.monotonic()
+        prev = _prev_net
+        _prev_net = (now, rx, tx)
+        if prev is None:
+            return 0.0, 0.0
+        dt = max(0.2, now - prev[0])
+        down = max(0.0, (rx - prev[1]) / 1024.0 / dt)
+        up = max(0.0, (tx - prev[2]) / 1024.0 / dt)
+        return down, up
+    except Exception:
+        return 0.0, 0.0
 
 
 @dataclass
@@ -161,8 +203,11 @@ class SystemStatsSnapshot:
     ram_total_gb: float = 0.0
     disk_used_gb: float = 0.0
     disk_total_gb: float = 0.0
+    disk_pct: int = 0
+    net_down_kbps: float = 0.0
+    net_up_kbps: float = 0.0
     uptime_str: str = "0m"
-    top_apps: list[tuple[str, str]] | None = None
+    top_apps: list[tuple[str, int]] | None = None
 
 
 def collect_system_stats() -> SystemStatsSnapshot:
@@ -187,6 +232,7 @@ def collect_system_stats() -> SystemStatsSnapshot:
         usage = shutil.disk_usage("C:\\")
         snap.disk_total_gb = usage.total / (1024**3)
         snap.disk_used_gb = usage.used / (1024**3)
+        snap.disk_pct = int((usage.used / max(1, usage.total)) * 100)
     except Exception:
         pass
 
@@ -205,12 +251,12 @@ def collect_system_stats() -> SystemStatsSnapshot:
     except Exception:
         pass
 
-    # GPU via nvidia-smi (CREATE_NO_WINDOW)
+    # GPU via nvidia-smi (utilization, VRAM, temperature)
     try:
         res = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=utilization.gpu,name",
+                "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -220,15 +266,19 @@ def collect_system_stats() -> SystemStatsSnapshot:
             creationflags=_NO_WINDOW,
         )
         if res.returncode == 0 and res.stdout.strip():
-            parts = res.stdout.strip().splitlines()[0].split(",")
-            snap.gpu_pct = int(float(parts[0].strip()))
-            if len(parts) > 1:
-                snap.gpu_label = parts[1].strip()[:18]
+            parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
+            snap.gpu_pct = int(float(parts[0]))
+            if len(parts) >= 4:
+                v_used = float(parts[1]) / 1024.0
+                v_tot = float(parts[2]) / 1024.0
+                temp = int(float(parts[3]))
+                snap.gpu_label = f"{temp}°C · {v_used:.1f}/{v_tot:.0f}G"
     except Exception:
         pass
 
     snap.cpu_pct = _sample_cpu_percent()
-    snap.top_apps = _sample_top_apps(4)
+    snap.net_down_kbps, snap.net_up_kbps = _sample_net_kbps()
+    snap.top_apps = _sample_top_apps(5)
     return snap
 
 
@@ -337,18 +387,29 @@ class StatsTab(QWidget):
         )
         a_lay.addWidget(a_head)
 
-        self._app_rows: list[tuple[QLabel, QLabel]] = []
-        for _ in range(4):
+        self._app_rows: list[tuple[QLabel, QLabel, QProgressBar]] = []
+        for _ in range(5):
             row = QHBoxLayout()
+            row.setSpacing(6)
             nl = QLabel("—")
             nl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px; border: none;")
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setTextVisible(False)
+            bar.setFixedSize(54, 4)
+            bar.setStyleSheet(
+                f"QProgressBar {{ background: #222222; border-radius: 2px; border: none; }}"
+                f"QProgressBar::chunk {{ background: {GOLD_ACCENT}; border-radius: 2px; }}"
+            )
             vl = QLabel("")
-            vl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; border: none;")
-            row.addWidget(nl)
-            row.addStretch(1)
+            vl.setFixedWidth(52)
+            vl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            vl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 10px; border: none;")
+            row.addWidget(nl, 1)
+            row.addWidget(bar)
             row.addWidget(vl)
             a_lay.addLayout(row)
-            self._app_rows.append((nl, vl))
+            self._app_rows.append((nl, vl, bar))
         a_lay.addStretch(1)
         bottom.addWidget(apps_card, 3)
 
@@ -361,17 +422,34 @@ class StatsTab(QWidget):
         )
         d_lay = QVBoxLayout(disk_card)
         d_lay.setContentsMargins(12, 10, 12, 10)
-        d_lay.setSpacing(2)
+        d_lay.setSpacing(4)
+        d_top = QHBoxLayout()
         d_lbl = QLabel("DISK C:")
         d_lbl.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 700; border: none;"
         )
+        self.disk_pct_lbl = QLabel("0%")
+        self.disk_pct_lbl.setStyleSheet(
+            f"color: {GOLD_ACCENT}; font-size: 10px; font-weight: 700; border: none;"
+        )
+        d_top.addWidget(d_lbl)
+        d_top.addStretch(1)
+        d_top.addWidget(self.disk_pct_lbl)
         self.disk_val = QLabel("—")
         self.disk_val.setStyleSheet(
-            f"color: {TEXT_PRIMARY}; font-size: 13px; font-weight: 700; border: none;"
+            f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 700; border: none;"
         )
-        d_lay.addWidget(d_lbl)
+        self.disk_bar = QProgressBar()
+        self.disk_bar.setRange(0, 100)
+        self.disk_bar.setTextVisible(False)
+        self.disk_bar.setFixedHeight(5)
+        self.disk_bar.setStyleSheet(
+            f"QProgressBar {{ background: #242424; border-radius: 2px; border: none; }}"
+            f"QProgressBar::chunk {{ background: {GOLD_ACCENT}; border-radius: 2px; }}"
+        )
+        d_lay.addLayout(d_top)
         d_lay.addWidget(self.disk_val)
+        d_lay.addWidget(self.disk_bar)
         right_col.addWidget(disk_card)
 
         up_card = QFrame()
@@ -380,26 +458,38 @@ class StatsTab(QWidget):
         )
         u_lay = QVBoxLayout(up_card)
         u_lay.setContentsMargins(12, 10, 12, 10)
-        u_lay.setSpacing(2)
-        u_lbl = QLabel("UP FOR")
+        u_lay.setSpacing(3)
+        u_top = QHBoxLayout()
+        u_lbl = QLabel("NETWORK & UP")
         u_lbl.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 10px; font-weight: 700; border: none;"
         )
         self.up_val = QLabel("—")
         self.up_val.setStyleSheet(
-            f"color: {GOLD_ACCENT}; font-size: 13px; font-weight: 700; border: none;"
+            f"color: {GOLD_ACCENT}; font-size: 10px; font-weight: 700; border: none;"
         )
-        u_lay.addWidget(u_lbl)
-        u_lay.addWidget(self.up_val)
+        u_top.addWidget(u_lbl)
+        u_top.addStretch(1)
+        u_top.addWidget(self.up_val)
+        self.net_val = QLabel("↓ 0 KB/s · ↑ 0 KB/s")
+        self.net_val.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 600; border: none;"
+        )
+        u_lay.addLayout(u_top)
+        u_lay.addWidget(self.net_val)
         right_col.addWidget(up_card)
 
         bottom.addLayout(right_col, 2)
         root.addLayout(bottom, 1)
 
         self._timer = QTimer(self)
-        self._timer.timeout.connect(self.refresh_async)
-        self._timer.start(4000)
+        self._timer.timeout.connect(self._poll_if_visible)
+        self._timer.start(3500)
         self.refresh_async()
+
+    def _poll_if_visible(self) -> None:
+        if self.isVisible():
+            self.refresh_async()
 
     def refresh_async(self) -> None:
         if self._polling:
@@ -416,17 +506,27 @@ class StatsTab(QWidget):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _apply_snapshot(self, snap: SystemStatsSnapshot) -> None:
-        self.card_cpu.set_value(snap.cpu_pct, "Processor")
+        cores = os.cpu_count() or 1
+        self.card_cpu.set_value(snap.cpu_pct, f"{cores} logical cores")
         self.card_gpu.set_value(snap.gpu_pct, snap.gpu_label)
-        self.card_ram.set_value(snap.ram_pct, f"{snap.ram_used_gb:.1f}/{snap.ram_total_gb:.0f} GB")
+        self.card_ram.set_value(
+            snap.ram_pct, f"{snap.ram_used_gb:.1f} / {snap.ram_total_gb:.0f} GB"
+        )
         self.disk_val.setText(f"{snap.disk_used_gb:.0f} / {snap.disk_total_gb:.0f} GB")
+        self.disk_pct_lbl.setText(f"{snap.disk_pct}%")
+        self.disk_bar.setValue(snap.disk_pct)
         self.up_val.setText(snap.uptime_str)
+        self.net_val.setText(f"↓ {snap.net_down_kbps:.0f} KB/s · ↑ {snap.net_up_kbps:.0f} KB/s")
 
         apps = snap.top_apps or []
-        for idx, (nl, vl) in enumerate(self._app_rows):
+        max_mb = max((mb for _, mb in apps), default=1) or 1
+        for idx, (nl, vl, bar) in enumerate(self._app_rows):
             if idx < len(apps):
-                nl.setText(apps[idx][0])
-                vl.setText(apps[idx][1])
+                name, mb = apps[idx]
+                nl.setText(name)
+                vl.setText(f"{mb} MB")
+                bar.setValue(min(100, int((mb / max_mb) * 100)))
             else:
                 nl.setText("—")
                 vl.setText("")
+                bar.setValue(0)
