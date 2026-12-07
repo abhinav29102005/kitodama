@@ -6,8 +6,10 @@ import base64
 import ctypes
 import ctypes.wintypes as wt
 import subprocess
+import tempfile
 import winreg
 from dataclasses import dataclass
+from pathlib import Path
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -31,6 +33,7 @@ class DeviceMediaSnapshot:
     media_artist: str = "No active media session"
     media_app: str = ""
     media_playing: bool = False
+    media_thumb_path: str = ""
     wifi_ssid: str = "Disconnected"
     wifi_signal: str = ""
     wifi_connected: bool = False
@@ -70,20 +73,49 @@ $tMgr = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,
          Windows.Media.Control, ContentType=WindowsRuntime]
 $tProp = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,
           Windows.Media.Control, ContentType=WindowsRuntime]
+$tStream = [Windows.Storage.Streams.IRandomAccessStreamWithContentType,
+            Windows.Storage.Streams, ContentType=WindowsRuntime]
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethod
 })[0]
 try {
     $op = $tMgr::RequestAsync()
     $mgr = $asTask.MakeGenericMethod($tMgr).Invoke($null, @($op)).GetAwaiter().GetResult()
-    $s = $mgr.GetCurrentSession()
-    if ($s) {
-        $pOp = $s.TryGetMediaPropertiesAsync()
+    $all = @($mgr.GetSessions())
+    $cur = $mgr.GetCurrentSession()
+    $picked = $null
+    $pickedProps = $null
+    $pickedStatus = ''
+    foreach ($cand in @($cur) + $all) {
+        if ($null -eq $cand) { continue }
+        $pOp = $cand.TryGetMediaPropertiesAsync()
         $p = $asTask.MakeGenericMethod($tProp).Invoke($null, @($pOp)).GetAwaiter().GetResult()
-        $info = $s.GetPlaybackInfo()
-        $app = ($s.SourceAppUserModelId -split '!')[0] -replace '\.exe$',''
-        $out = 'MEDIA:' + $p.Title + '|' + $p.Artist + '|' + $info.PlaybackStatus + '|' + $app
+        if ([string]::IsNullOrWhiteSpace($p.Title)) { continue }
+        $st = '' + $cand.GetPlaybackInfo().PlaybackStatus
+        if ($null -eq $picked -or $st -eq 'Playing') {
+            $picked = $cand
+            $pickedProps = $p
+            $pickedStatus = $st
+            if ($st -eq 'Playing') { break }
+        }
+    }
+    if ($picked -and $pickedProps) {
+        $app = ($picked.SourceAppUserModelId -split '!')[0] -replace '\.exe$',''
+        $out = ('MEDIA:' + $pickedProps.Title + '|' + $pickedProps.Artist +
+                '|' + $pickedStatus + '|' + $app)
         Write-Output $out
+        if ($pickedProps.Thumbnail) {
+            $thumbOut = '__THUMB_PATH__'
+            $sOp = $pickedProps.Thumbnail.OpenReadAsync()
+            $rs = $asTask.MakeGenericMethod($tStream).Invoke(
+                $null, @($sOp)).GetAwaiter().GetResult()
+            $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($rs)
+            $fs = [System.IO.File]::Create($thumbOut)
+            $netStream.CopyTo($fs)
+            $fs.Close()
+            $netStream.Close()
+            Write-Output ('THUMB:' + $thumbOut)
+        }
     }
 } catch {}
 $wlan = netsh wlan show interfaces
@@ -106,13 +138,15 @@ def collect_device_media() -> DeviceMediaSnapshot:
     snap.dark_mode = _read_dark_mode()
     snap.battery_pct, snap.battery_plugged = _read_battery()
 
-    encoded = base64.b64encode(_PS_PROBE.encode("utf-16-le")).decode("ascii")
+    thumb_path = str(Path(tempfile.gettempdir()) / "kitodama_media_thumb.png")
+    script = _PS_PROBE.replace("__THUMB_PATH__", thumb_path.replace("'", "''"))
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
         res = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=8,
             check=False,
             creationflags=_NO_WINDOW,
         )
@@ -132,6 +166,10 @@ def collect_device_media() -> DeviceMediaSnapshot:
                             else (artist_str or snap.media_app or "Active Media")
                         )
                         snap.media_playing = status.strip().lower() == "playing"
+            elif line.startswith("THUMB:"):
+                candidate = line[6:].strip()
+                if candidate and Path(candidate).exists():
+                    snap.media_thumb_path = candidate
             elif line.startswith("WIFI:") and "|" in line:
                 ssid, sig = line[5:].split("|", 1)
                 if ssid.strip():

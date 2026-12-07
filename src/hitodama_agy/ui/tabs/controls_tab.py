@@ -9,6 +9,7 @@ import threading
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -326,7 +327,7 @@ class ControlsTab(QWidget):
         m_lay.setSpacing(10)
 
         badge = QLabel()
-        badge.setFixedSize(36, 36)
+        badge.setFixedSize(42, 42)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setPixmap(make_vector_icon("music", MEDIA_BLUE, 18).pixmap(18, 18))
         badge.setStyleSheet(
@@ -336,17 +337,27 @@ class ControlsTab(QWidget):
             border-radius: 10px;
             """
         )
+        self.media_thumb = badge
         m_lay.addWidget(badge)
 
         info = QVBoxLayout()
-        info.setSpacing(1)
+        info.setSpacing(2)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
         self.media_title = QLabel("System Media")
         self.media_title.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 600; border: none;"
         )
-        self.media_sub = QLabel("Windows Media Controls")
+        self.media_state_pill = QLabel("Idle")
+        self.media_state_pill.setStyleSheet(
+            f"background: #202020; color: {TEXT_MUTED}; border-radius: 7px; "
+            f"padding: 1px 6px; font-size: 9px; font-weight: 700; border: none;"
+        )
+        title_row.addWidget(self.media_title, 1)
+        title_row.addWidget(self.media_state_pill)
+        self.media_sub = QLabel("Checking active media...")
         self.media_sub.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; border: none;")
-        info.addWidget(self.media_title)
+        info.addLayout(title_row)
         info.addWidget(self.media_sub)
         m_lay.addLayout(info, 1)
 
@@ -525,8 +536,44 @@ class ControlsTab(QWidget):
             plug = "AC" if snap.battery_plugged else "Bat"
             self.battery_lbl.setText(f"· {plug} {snap.battery_pct}%")
 
-        # GSMTC System Media
-        self.media_title.setText(snap.media_title[:38])
+        # GSMTC System Media + Real Thumbnail Glimpse
+        self.media_title.setText(snap.media_title[:36])
         self.media_sub.setText(snap.media_artist[:44])
         self._playing = snap.media_playing
         self.btn_play.setText("❚❚" if self._playing else "▶")
+        if snap.media_title != "Nothing Playing":
+            pill_bg = "rgba(163, 201, 125, 0.22)" if self._playing else "#202020"
+            pill_fg = "#A3C97D" if self._playing else TEXT_MUTED
+            self.media_state_pill.setText("Playing" if self._playing else "Paused")
+            self.media_state_pill.setStyleSheet(
+                f"background: {pill_bg}; color: {pill_fg}; border-radius: 7px; "
+                "padding: 1px 6px; font-size: 9px; font-weight: 700; border: none;"
+            )
+        else:
+            self.media_state_pill.setText("Idle")
+            self.media_state_pill.setStyleSheet(
+                f"background: #202020; color: {TEXT_MUTED}; border-radius: 7px; "
+                "padding: 1px 6px; font-size: 9px; font-weight: 700; border: none;"
+            )
+
+        if snap.media_thumb_path:
+            raw_pix = QPixmap(snap.media_thumb_path)
+            if not raw_pix.isNull():
+                rounded = QPixmap(42, 42)
+                rounded.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(rounded)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                clip = QPainterPath()
+                clip.addRoundedRect(0, 0, 42, 42, 10, 10)
+                painter.setClipPath(clip)
+                scaled = raw_pix.scaled(
+                    42,
+                    42,
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                painter.drawPixmap(0, 0, scaled)
+                painter.end()
+                self.media_thumb.setPixmap(rounded)
+                return
+        self.media_thumb.setPixmap(make_vector_icon("music", MEDIA_BLUE, 18).pixmap(18, 18))
