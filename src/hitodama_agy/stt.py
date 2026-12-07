@@ -37,9 +37,10 @@ def resolve_system_mic_index() -> int | None:
 class LocalWhisperSTT:
     """Push-to-talk & continuous Voice Mode recorder backed by faster-whisper."""
 
-    def __init__(self, model_size: str = "tiny.en", sample_rate: int = 16000) -> None:
+    def __init__(self, model_size: str = "base.en", sample_rate: int = 16000) -> None:
         self.model_size = model_size
         self.sample_rate = sample_rate
+        self._capture_rate = 16000
         self._model: WhisperModel | None = None
         self._model_lock = threading.Lock()
         self._frames: list[np.ndarray[Any, Any]] = []
@@ -96,6 +97,16 @@ class LocalWhisperSTT:
         self._start_ts = time.monotonic()
         self._last_speech_ts = self._start_ts
         mic_idx = resolve_system_mic_index()
+        capture_rate = self.sample_rate
+        if mic_idx is not None:
+            try:
+                dev_info = sd.query_devices(mic_idx)
+                native_sr = int(float(dev_info.get("default_samplerate", 16000)))
+                if native_sr in (44100, 48000):
+                    capture_rate = native_sr
+            except Exception:
+                pass
+        self._capture_rate = capture_rate
 
         def _callback(
             indata: np.ndarray[Any, Any],
@@ -119,10 +130,10 @@ class LocalWhisperSTT:
 
         self._stream = sd.InputStream(
             device=mic_idx,
-            samplerate=self.sample_rate,
+            samplerate=capture_rate,
             channels=1,
             dtype="float32",
-            blocksize=1024,
+            blocksize=max(1024, int(capture_rate * 0.04)),
             callback=_callback,
         )
         self._stream.start()
@@ -157,10 +168,24 @@ class LocalWhisperSTT:
         if not self._frames:
             return ""
 
-        audio = np.concatenate(self._frames, axis=0).reshape(-1)
-        if audio.size < int(self.sample_rate * 0.2):
+        audio = np.concatenate(self._frames, axis=0).reshape(-1).astype(np.float32)
+        if audio.size < int(self._capture_rate * 0.2):
             return ""
 
+        if self._capture_rate != self.sample_rate:
+            target_len = max(1, int(audio.size * self.sample_rate / self._capture_rate))
+            old_idx = np.linspace(0.0, 1.0, num=audio.size, dtype=np.float64)
+            new_idx = np.linspace(0.0, 1.0, num=target_len, dtype=np.float64)
+            audio = np.interp(new_idx, old_idx, audio).astype(np.float32)
+
+        peak = float(np.max(np.abs(audio)))
+        if peak > 0.015:
+            audio = audio * (0.85 / peak)
+
+        hint = (
+            "Open Brave, Chrome, VS Code, Terminal, YouTube, Discord, Steam, "
+            "Settings, Kitodama, set thermal mode, add todo."
+        )
         model = self._ensure_model()
         try:
             segments, _ = model.transcribe(
@@ -169,6 +194,7 @@ class LocalWhisperSTT:
                 beam_size=1,
                 best_of=1,
                 condition_on_previous_text=False,
+                initial_prompt=hint,
             )
             seg_list = list(segments)
         except Exception as exc:
@@ -180,6 +206,7 @@ class LocalWhisperSTT:
                     beam_size=1,
                     best_of=1,
                     condition_on_previous_text=False,
+                    initial_prompt=hint,
                 )
                 seg_list = list(segments)
             else:
