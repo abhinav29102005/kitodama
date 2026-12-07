@@ -45,7 +45,8 @@ class DeviceMediaSnapshot:
     battery_plugged: bool = False
 
 
-def _read_dark_mode() -> bool:
+def read_dark_mode() -> bool:
+    """Return True if Windows AppsUseLightTheme is 0 (dark mode)."""
     try:
         key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
@@ -53,6 +54,16 @@ def _read_dark_mode() -> bool:
             return int(val) == 0
     except Exception:
         return True
+
+
+def set_dark_mode(dark: bool) -> None:
+    """Set Windows AppsUseLightTheme directly via winreg (zero subprocesses)."""
+    try:
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0 if dark else 1)
+    except Exception:
+        pass
 
 
 def _read_battery() -> tuple[int | None, bool]:
@@ -66,76 +77,101 @@ def _read_battery() -> tuple[int | None, bool]:
         return None, False
 
 
-_PS_PROBE = r"""
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$tMgr = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,
-         Windows.Media.Control, ContentType=WindowsRuntime]
-$tProp = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,
-          Windows.Media.Control, ContentType=WindowsRuntime]
-$tStream = [Windows.Storage.Streams.IRandomAccessStreamWithContentType,
-            Windows.Storage.Streams, ContentType=WindowsRuntime]
-$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethod
-})[0]
-try {
-    $op = $tMgr::RequestAsync()
-    $mgr = $asTask.MakeGenericMethod($tMgr).Invoke($null, @($op)).GetAwaiter().GetResult()
-    $all = @($mgr.GetSessions())
-    $cur = $mgr.GetCurrentSession()
-    $picked = $null
-    $pickedProps = $null
-    $pickedStatus = ''
-    foreach ($cand in @($cur) + $all) {
-        if ($null -eq $cand) { continue }
-        $pOp = $cand.TryGetMediaPropertiesAsync()
-        $p = $asTask.MakeGenericMethod($tProp).Invoke($null, @($pOp)).GetAwaiter().GetResult()
-        if ([string]::IsNullOrWhiteSpace($p.Title)) { continue }
-        $st = '' + $cand.GetPlaybackInfo().PlaybackStatus
-        if ($null -eq $picked -or $st -eq 'Playing') {
-            $picked = $cand
-            $pickedProps = $p
-            $pickedStatus = $st
-            if ($st -eq 'Playing') { break }
-        }
-    }
-    if ($picked -and $pickedProps) {
-        $app = ($picked.SourceAppUserModelId -split '!')[0] -replace '\.exe$',''
-        $out = ('MEDIA:' + $pickedProps.Title + '|' + $pickedProps.Artist +
-                '|' + $pickedStatus + '|' + $app)
-        Write-Output $out
-        if ($pickedProps.Thumbnail) {
-            $thumbOut = '__THUMB_PATH__'
-            $sOp = $pickedProps.Thumbnail.OpenReadAsync()
-            $rs = $asTask.MakeGenericMethod($tStream).Invoke(
-                $null, @($sOp)).GetAwaiter().GetResult()
-            $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($rs)
-            $fs = [System.IO.File]::Create($thumbOut)
-            $netStream.CopyTo($fs)
-            $fs.Close()
-            $netStream.Close()
-            Write-Output ('THUMB:' + $thumbOut)
-        }
-    }
-} catch {}
-$wlan = netsh wlan show interfaces
-$ssid = ($wlan | Select-String '^\s*SSID\s*:\s*(.+)$' |
-    ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Select-Object -First 1)
-$sig = ($wlan | Select-String '^\s*Signal\s*:\s*(.+)$' |
-    ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Select-Object -First 1)
-Write-Output ('WIFI:' + $ssid + '|' + $sig)
-$bt = @(Get-PnpDevice -Class Bluetooth -Status OK)
-Write-Output ('BT:' + $bt.Count)
-$aud = (Get-CimInstance Win32_SoundDevice |
-    Where-Object { $_.Status -eq 'OK' } | Select-Object -First 1).Name
-Write-Output ('AUDIO:' + $aud)
-"""
+# NOTE: PowerShell requires [Namespace.Type, Assembly, ContentType=WindowsRuntime] on ONE line.
+_PS_PROBE = (
+    "$ErrorActionPreference = 'SilentlyContinue'\n"
+    "Add-Type -AssemblyName System.Runtime.WindowsRuntime\n"
+    "$tMgr = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,"
+    "Windows.Media.Control,ContentType=WindowsRuntime]\n"
+    "$tProp = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,"
+    "Windows.Media.Control,ContentType=WindowsRuntime]\n"
+    "$tStream = [Windows.Storage.Streams.IRandomAccessStreamWithContentType,"
+    "Windows.Storage.Streams,ContentType=WindowsRuntime]\n"
+    "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+    "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethod })[0]\n"
+    "try {\n"
+    "  $op = $tMgr::RequestAsync()\n"
+    "  $mgr = $asTask.MakeGenericMethod($tMgr).Invoke($null, @($op)).GetAwaiter().GetResult()\n"
+    "  $all = @($mgr.GetSessions())\n"
+    "  $cur = $mgr.GetCurrentSession()\n"
+    "  $picked = $null; $pickedProps = $null; $pickedStatus = ''\n"
+    "  foreach ($cand in @($cur) + $all) {\n"
+    "    if ($null -eq $cand) { continue }\n"
+    "    $pOp = $cand.TryGetMediaPropertiesAsync()\n"
+    "    $p = $asTask.MakeGenericMethod($tProp).Invoke($null, @($pOp)).GetAwaiter().GetResult()\n"
+    "    if ([string]::IsNullOrWhiteSpace($p.Title)) { continue }\n"
+    "    $st = '' + $cand.GetPlaybackInfo().PlaybackStatus\n"
+    "    if ($null -eq $picked -or $st -eq 'Playing') {\n"
+    "      $picked = $cand; $pickedProps = $p; $pickedStatus = $st\n"
+    "      if ($st -eq 'Playing') { break }\n"
+    "    }\n"
+    "  }\n"
+    "  if ($picked -and $pickedProps) {\n"
+    "    $app = ($picked.SourceAppUserModelId -split '!')[0] -replace '\\.exe$',''\n"
+    "    Write-Output ('MEDIA:' + $pickedProps.Title + '|' + $pickedProps.Artist + "
+    "'|' + $pickedStatus + '|' + $app)\n"
+    "    if ($pickedProps.Thumbnail) {\n"
+    "      $thumbOut = '__THUMB_PATH__'\n"
+    "      $sOp = $pickedProps.Thumbnail.OpenReadAsync()\n"
+    "      $rs = $asTask.MakeGenericMethod($tStream).Invoke("
+    "$null, @($sOp)).GetAwaiter().GetResult()\n"
+    "      $ns = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($rs)\n"
+    "      $fs = [System.IO.File]::Create($thumbOut)\n"
+    "      $ns.CopyTo($fs); $fs.Close(); $ns.Close()\n"
+    "      Write-Output ('THUMB:' + $thumbOut)\n"
+    "    }\n"
+    "  }\n"
+    "} catch {}\n"
+    "$wlan = netsh wlan show interfaces\n"
+    "$ssid = ($wlan | Select-String '^\\s*SSID\\s*:\\s*(.+)$' | "
+    "ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Select-Object -First 1)\n"
+    "$sig = ($wlan | Select-String '^\\s*Signal\\s*:\\s*(.+)$' | "
+    "ForEach-Object { $_.Matches[0].Groups[1].Value.Trim() } | Select-Object -First 1)\n"
+    "Write-Output ('WIFI:' + $ssid + '|' + $sig)\n"
+    "$bt = @(Get-PnpDevice -Class Bluetooth -Status OK)\n"
+    "Write-Output ('BT:' + $bt.Count)\n"
+    "$aud = (Get-CimInstance Win32_SoundDevice | "
+    "Where-Object { $_.Status -eq 'OK' } | Select-Object -First 1).Name\n"
+    "Write-Output ('AUDIO:' + $aud)\n"
+)
+
+
+def control_media_session(action: str) -> None:
+    """Control active Windows GSMTC media session ('play_pause', 'next', 'prev')."""
+    method = {
+        "play_pause": "TryTogglePlayPauseAsync",
+        "next": "TrySkipNextAsync",
+        "prev": "TrySkipPreviousAsync",
+    }.get(action)
+    if method is None:
+        return
+    ps = (
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime\n"
+        "$tMgr = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,"
+        "Windows.Media.Control,ContentType=WindowsRuntime]\n"
+        "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+        "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethod })[0]\n"
+        "$op = $tMgr::RequestAsync()\n"
+        "$mgr = $asTask.MakeGenericMethod($tMgr).Invoke($null, @($op)).GetAwaiter().GetResult()\n"
+        "$s = $mgr.GetCurrentSession()\n"
+        "if (-not $s) { $s = @($mgr.GetSessions()) | Select-Object -First 1 }\n"
+        f"if ($s) {{ $null = $s.{method}() }}\n"
+    )
+    encoded = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        capture_output=True,
+        timeout=5,
+        check=False,
+        creationflags=_NO_WINDOW,
+    )
 
 
 def collect_device_media() -> DeviceMediaSnapshot:
     """Query live Windows GSMTC media session, Wi-Fi, Bluetooth, audio, battery, and theme."""
     snap = DeviceMediaSnapshot()
-    snap.dark_mode = _read_dark_mode()
+    snap.dark_mode = read_dark_mode()
     snap.battery_pct, snap.battery_plugged = _read_battery()
 
     thumb_path = str(Path(tempfile.gettempdir()) / "kitodama_media_thumb.png")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import os
 import subprocess
 import threading
 from collections.abc import Callable
@@ -21,7 +22,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from hitodama_agy.ui.tabs.device_media import DeviceMediaSnapshot, collect_device_media
+from hitodama_agy.ui.tabs.device_media import (
+    DeviceMediaSnapshot,
+    collect_device_media,
+    control_media_session,
+    set_dark_mode,
+)
 from hitodama_agy.ui.theme import (
     BORDER_SUBTLE,
     GOLD_ACCENT,
@@ -438,12 +444,14 @@ class ControlsTab(QWidget):
     def _on_wifi_toggled(self, on: bool) -> None:
         self.tile_wifi.set_subtitle("Connected" if on else "Opened Settings")
         if not on:
-            _run_ps_async("Start-Process ms-settings:network-wifi")
+            with contextlib.suppress(Exception):
+                os.startfile("ms-settings:network-wifi")
 
     def _on_bt_toggled(self, on: bool) -> None:
         self.tile_bt.set_subtitle("On" if on else "Opened Settings")
         if not on:
-            _run_ps_async("Start-Process ms-settings:bluetooth")
+            with contextlib.suppress(Exception):
+                os.startfile("ms-settings:bluetooth")
 
     def _on_audio_toggled(self, on: bool) -> None:
         _send_vk(_VK_VOLUME_MUTE)
@@ -456,30 +464,28 @@ class ControlsTab(QWidget):
 
     def _on_night_toggled(self, on: bool) -> None:
         self.tile_night.set_subtitle("Opened" if on else "Off")
-        _run_ps_async("Start-Process ms-settings:nightlight")
+        with contextlib.suppress(Exception):
+            os.startfile("ms-settings:nightlight")
 
     def _on_dark_toggled(self, on: bool) -> None:
         self.tile_dark.set_subtitle("Dark" if on else "Light")
-        val = "0" if on else "1"
-        _run_ps_async(
-            "Set-ItemProperty -Path "
-            "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' "
-            f"-Name AppsUseLightTheme -Value {val}"
-        )
+        set_dark_mode(on)
 
     def _prev_media(self) -> None:
+        threading.Thread(target=lambda: control_media_session("prev"), daemon=True).start()
         _send_vk(_VK_MEDIA_PREV_TRACK)
-        QTimer.singleShot(350, self.refresh_async)
+        QTimer.singleShot(500, self.refresh_async)
 
     def _next_media(self) -> None:
+        threading.Thread(target=lambda: control_media_session("next"), daemon=True).start()
         _send_vk(_VK_MEDIA_NEXT_TRACK)
-        QTimer.singleShot(350, self.refresh_async)
+        QTimer.singleShot(500, self.refresh_async)
 
     def _toggle_media_play(self) -> None:
-        _send_vk(_VK_MEDIA_PLAY_PAUSE)
+        threading.Thread(target=lambda: control_media_session("play_pause"), daemon=True).start()
         self._playing = not self._playing
         self.btn_play.setText("❚❚" if self._playing else "▶")
-        QTimer.singleShot(350, self.refresh_async)
+        QTimer.singleShot(500, self.refresh_async)
 
     def _poll_if_visible(self) -> None:
         if self.isVisible():
