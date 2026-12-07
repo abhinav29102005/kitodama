@@ -29,6 +29,7 @@ from hitodama_agy.ui.theme import (
     TEXT_PRIMARY,
     TILE_BG,
     TILE_HOVER,
+    make_vector_icon,
 )
 
 _VK_MEDIA_NEXT_TRACK = 0xB0
@@ -75,11 +76,11 @@ def _set_windows_volume_percent(pct: int) -> None:
 
 
 class ControlTile(QPushButton):
-    """Rounded Hitodama control tile with active gold state."""
+    """Rounded Hitodama control tile with crisp monochrome vector glyph."""
 
-    def __init__(self, icon: str, title: str, subtitle: str, active: bool = False) -> None:
+    def __init__(self, icon_name: str, title: str, subtitle: str, active: bool = False) -> None:
         super().__init__()
-        self._icon = icon
+        self._icon_name = icon_name
         self._title = title
         self._subtitle = subtitle
         self._active = active
@@ -93,8 +94,9 @@ class ControlTile(QPushButton):
         lay.setSpacing(2)
 
         top = QHBoxLayout()
-        self.icon_lbl = QLabel(icon)
-        self.icon_lbl.setStyleSheet("font-size: 16px; background: transparent;")
+        self.icon_lbl = QLabel()
+        self.icon_lbl.setFixedSize(18, 18)
+        self.icon_lbl.setStyleSheet("background: transparent; border: none;")
         top.addWidget(self.icon_lbl)
         top.addStretch(1)
         lay.addLayout(top)
@@ -112,6 +114,8 @@ class ControlTile(QPushButton):
 
     def _apply_style(self, checked: bool) -> None:
         self._active = checked
+        ink = GOLD_INK if checked else TEXT_PRIMARY
+        self.icon_lbl.setPixmap(make_vector_icon(self._icon_name, ink, 16).pixmap(16, 16))
         if checked:
             self.setStyleSheet(
                 f"""
@@ -122,9 +126,6 @@ class ControlTile(QPushButton):
                     text-align: left;
                 }}
                 """
-            )
-            self.icon_lbl.setStyleSheet(
-                f"font-size: 16px; color: {GOLD_INK}; background: transparent;"
             )
             self.title_lbl.setStyleSheet(
                 f"font-size: 12px; font-weight: 700; color: {GOLD_INK}; background: transparent;"
@@ -145,9 +146,6 @@ class ControlTile(QPushButton):
                     background: {TILE_HOVER};
                 }}
                 """
-            )
-            self.icon_lbl.setStyleSheet(
-                f"font-size: 16px; color: {TEXT_PRIMARY}; background: transparent;"
             )
             self.title_lbl.setStyleSheet(
                 f"font-size: 12px; font-weight: 600; color: {TEXT_PRIMARY}; "
@@ -180,24 +178,24 @@ class ControlsTab(QWidget):
         grid = QGridLayout()
         grid.setSpacing(8)
 
-        self.tile_wifi = ControlTile("📶", "Wi-Fi", "Connected", active=True)
+        self.tile_wifi = ControlTile("wifi", "Wi-Fi", "Connected", active=True)
         self.tile_wifi.toggled.connect(self._on_wifi_toggled)
 
-        self.tile_bt = ControlTile("ᛒ", "Bluetooth", "On", active=True)
+        self.tile_bt = ControlTile("bluetooth", "Bluetooth", "On", active=True)
         self.tile_bt.toggled.connect(lambda on: self.tile_bt.set_subtitle("On" if on else "Off"))
 
-        self.tile_audio = ControlTile("🔊", "Speakers", "Default Output", active=True)
+        self.tile_audio = ControlTile("speaker", "Speakers", "Default Output", active=True)
         self.tile_audio.toggled.connect(self._on_audio_toggled)
 
         self.tile_dnd = ControlTile(
-            "🌙", "Do Not Disturb", "On" if dnd_enabled else "Off", active=dnd_enabled
+            "dnd", "Do Not Disturb", "On" if dnd_enabled else "Off", active=dnd_enabled
         )
         self.tile_dnd.toggled.connect(self._on_dnd_toggled)
 
-        self.tile_night = ControlTile("☀", "Night Light", "Off", active=False)
+        self.tile_night = ControlTile("night", "Night Light", "Off", active=False)
         self.tile_night.toggled.connect(self._on_night_toggled)
 
-        self.tile_dark = ControlTile("◐", "Pure Black", "Kitodama", active=True)
+        self.tile_dark = ControlTile("theme", "Pure Black", "Kitodama", active=True)
         self.tile_dark.toggled.connect(self._on_dark_toggled)
 
         tiles = [
@@ -256,7 +254,11 @@ class ControlsTab(QWidget):
         v_lay.setSpacing(6)
 
         v_head = QHBoxLayout()
-        v_title = QLabel("🔊  Volume")
+        v_head.setSpacing(6)
+        v_ic = QLabel()
+        v_ic.setPixmap(make_vector_icon("volume", TEXT_PRIMARY, 14).pixmap(14, 14))
+        v_ic.setStyleSheet("border: none;")
+        v_title = QLabel("Volume")
         v_title.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 600; border: none;"
         )
@@ -264,6 +266,7 @@ class ControlsTab(QWidget):
         self.vol_pct_lbl.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
         )
+        v_head.addWidget(v_ic)
         v_head.addWidget(v_title)
         v_head.addStretch(1)
         v_head.addWidget(self.vol_pct_lbl)
@@ -308,16 +311,15 @@ class ControlsTab(QWidget):
         m_lay.setContentsMargins(14, 10, 14, 10)
         m_lay.setSpacing(10)
 
-        badge = QLabel("♫")
+        badge = QLabel()
         badge.setFixedSize(36, 36)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setPixmap(make_vector_icon("music", MEDIA_BLUE, 18).pixmap(18, 18))
         badge.setStyleSheet(
-            f"""
+            """
             background: rgba(164, 204, 242, 0.14);
-            color: {MEDIA_BLUE};
             border: 1px solid rgba(164, 204, 242, 0.25);
             border-radius: 10px;
-            font-size: 16px;
             """
         )
         m_lay.addWidget(badge)

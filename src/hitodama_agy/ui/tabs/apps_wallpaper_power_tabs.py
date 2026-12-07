@@ -35,6 +35,7 @@ from hitodama_agy.ui.theme import (
     TILE_HOVER,
     TILE_SUB_BG,
     make_transparent_scroll,
+    make_vector_icon,
 )
 
 _SPI_SETDESKWALLPAPER = 20
@@ -365,12 +366,12 @@ class PowerTab(QWidget):
         grid.setSpacing(10)
 
         actions = [
-            ("🔒", "Lock", "Lock session immediately", False, self._lock),
-            ("☾", "Sleep", "Suspend PC to sleep", True, self._sleep),
-            ("↻", "Restart", "Reboot Windows", True, self._restart),
-            ("⏻", "Shut down", "Power off Windows", True, self._shutdown),
+            ("lock", "Lock", "Lock session immediately", False, self._lock),
+            ("sleep", "Sleep", "Suspend PC to sleep", True, self._sleep),
+            ("restart", "Restart", "Reboot Windows", True, self._restart),
+            ("power", "Shut down", "Power off Windows", True, self._shutdown),
         ]
-        for idx, (icon, title, sub, confirm, fn) in enumerate(actions):
+        for idx, (icon_name, title, sub, confirm, fn) in enumerate(actions):
             btn = QPushButton()
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setMinimumHeight(110)
@@ -392,11 +393,13 @@ class PowerTab(QWidget):
             lay = QVBoxLayout(btn)
             lay.setContentsMargins(18, 16, 18, 16)
             lay.setSpacing(4)
-            ic = QLabel(icon)
-            ic.setStyleSheet(
-                f"font-size: 22px; color: {DANGER_RED if is_danger else GOLD_ACCENT}; "
-                f"background: transparent;"
+            ic = QLabel()
+            ic.setPixmap(
+                make_vector_icon(icon_name, DANGER_RED if is_danger else GOLD_ACCENT, 22).pixmap(
+                    22, 22
+                )
             )
+            ic.setStyleSheet("background: transparent; border: none;")
             tl = QLabel(title)
             tl.setStyleSheet(
                 f"font-size: 14px; font-weight: 700; color: {TEXT_PRIMARY}; "

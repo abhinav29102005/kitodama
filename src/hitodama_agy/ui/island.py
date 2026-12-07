@@ -10,6 +10,7 @@ from PySide6.QtCore import (
     QPoint,
     QPropertyAnimation,
     QRect,
+    QSize,
     Qt,
     QTimer,
     Signal,
@@ -62,6 +63,7 @@ from hitodama_agy.ui.theme import (
     TILE_BG,
     TILE_SUB_BG,
     KitodamaSettings,
+    make_vector_icon,
 )
 
 TAB_NAMES = [
@@ -240,9 +242,17 @@ class KitodamaIsland(QWidget):
 
         nav_row.addStretch(1)
 
-        self.btn_pin = QPushButton("🔒" if self.settings.pinned else "🔓")
+        self.btn_pin = QPushButton()
         self.btn_pin.setToolTip("Pin Control Centre open")
         self.btn_pin.setFixedSize(28, 28)
+        self.btn_pin.setIcon(
+            make_vector_icon(
+                "lock" if self.settings.pinned else "unlock",
+                GOLD_ACCENT if self.settings.pinned else TEXT_MUTED,
+                14,
+            )
+        )
+        self.btn_pin.setIconSize(QSize(14, 14))
         self.btn_pin.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pin.setStyleSheet(self._circle_btn_style(self.settings.pinned))
         self.btn_pin.clicked.connect(self._toggle_pin)
@@ -345,12 +355,16 @@ class KitodamaIsland(QWidget):
             }}
             QPushButton:hover {{ border-color: {GOLD_ACCENT}; color: {GOLD_ACCENT}; }}
         """
-        btn_circle = QPushButton("◎ Circle")
+        btn_circle = QPushButton(" Circle")
+        btn_circle.setIcon(make_vector_icon("circle", TEXT_PRIMARY, 13))
+        btn_circle.setIconSize(QSize(13, 13))
         btn_circle.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_circle.setStyleSheet(pill_btn_css)
         btn_circle.clicked.connect(self.request_circle.emit)
 
-        btn_voice = QPushButton("🎙 Voice Mode")
+        btn_voice = QPushButton(" Voice Mode")
+        btn_voice.setIcon(make_vector_icon("mic", TEXT_PRIMARY, 13))
+        btn_voice.setIconSize(QSize(13, 13))
         btn_voice.setCheckable(True)
         btn_voice.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_voice.setStyleSheet(
@@ -376,7 +390,9 @@ class KitodamaIsland(QWidget):
         btn_voice.clicked.connect(self._on_voice_btn_clicked)
         self.btn_voice_mode = btn_voice
 
-        btn_dictate = QPushButton("✍ Dictate")
+        btn_dictate = QPushButton(" Dictate")
+        btn_dictate.setIcon(make_vector_icon("pen", TEXT_PRIMARY, 13))
+        btn_dictate.setIconSize(QSize(13, 13))
         btn_dictate.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_dictate.setStyleSheet(pill_btn_css)
         btn_dictate.clicked.connect(self.request_dictate.emit)
@@ -401,8 +417,12 @@ class KitodamaIsland(QWidget):
         root.addWidget(self.shell)
 
         self._anim = QPropertyAnimation(self, b"geometry")
-        self._anim.setDuration(190)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setDuration(260)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutQuint)
+
+        self._fade_anim = QPropertyAnimation(self, b"windowOpacity")
+        self._fade_anim.setDuration(220)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
 
         self.select_tab(0)
         self.setGeometry(self._target_geometry(expanded=False))
@@ -478,6 +498,7 @@ class KitodamaIsland(QWidget):
         self._expanded = expanded
         if expanded:
             self._edge_hide_timer.stop()
+            self._fade_anim.stop()
             self.setWindowOpacity(1.0)
             self.pill_bar.hide()
             self.panel.show()
@@ -509,14 +530,20 @@ class KitodamaIsland(QWidget):
         if self._cursor_near_edge(QCursor.pos()):
             return
         self._edge_hidden = True
-        self.setWindowOpacity(0.0)
+        self._fade_anim.stop()
+        self._fade_anim.setStartValue(self.windowOpacity())
+        self._fade_anim.setEndValue(0.0)
+        self._fade_anim.start()
 
     def _reveal_from_edge(self) -> None:
         if not self._edge_hidden:
             return
         self._edge_hidden = False
-        self.setWindowOpacity(1.0)
         self.raise_()
+        self._fade_anim.stop()
+        self._fade_anim.setStartValue(self.windowOpacity())
+        self._fade_anim.setEndValue(1.0)
+        self._fade_anim.start()
 
     def _check_edge_proximity(self) -> None:
         if self._expanded:
@@ -538,7 +565,13 @@ class KitodamaIsland(QWidget):
     def _toggle_pin(self) -> None:
         self.settings.pinned = not self.settings.pinned
         self.settings.save()
-        self.btn_pin.setText("🔒" if self.settings.pinned else "🔓")
+        self.btn_pin.setIcon(
+            make_vector_icon(
+                "lock" if self.settings.pinned else "unlock",
+                GOLD_ACCENT if self.settings.pinned else TEXT_MUTED,
+                14,
+            )
+        )
         self.btn_pin.setStyleSheet(self._circle_btn_style(self.settings.pinned))
 
     def _on_dnd_changed(self, enabled: bool) -> None:
@@ -561,7 +594,10 @@ class KitodamaIsland(QWidget):
         """Update Voice Mode button and orb state."""
         self._voice_mode_active = listening
         self.btn_voice_mode.setChecked(listening)
-        self.btn_voice_mode.setText("⏹ Stop Voice" if listening else "🎙 Voice Mode")
+        self.btn_voice_mode.setText(" Stop Voice" if listening else " Voice Mode")
+        self.btn_voice_mode.setIcon(
+            make_vector_icon("mic", GOLD_INK if listening else TEXT_PRIMARY, 13)
+        )
         self.orb.set_active(listening or self._busy)
         self.orb_expanded.set_active(listening or self._busy)
 

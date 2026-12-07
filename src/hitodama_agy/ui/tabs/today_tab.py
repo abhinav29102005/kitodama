@@ -30,6 +30,7 @@ from hitodama_agy.ui.theme import (
     TILE_BG,
     TILE_SUB_BG,
     make_transparent_scroll,
+    make_vector_icon,
 )
 
 
@@ -133,9 +134,10 @@ class TodayTab(QWidget):
         w_lay = QVBoxLayout(weather_card)
         w_lay.setContentsMargins(10, 8, 10, 8)
         w_lay.setSpacing(1)
-        sun = QLabel("☀")
+        sun = QLabel()
         sun.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sun.setStyleSheet(f"color: {GOLD_ACCENT}; font-size: 18px; border: none;")
+        sun.setPixmap(make_vector_icon("sun", GOLD_ACCENT, 20).pixmap(20, 20))
+        sun.setStyleSheet("border: none;")
         self.weather_temp = QLabel("—°C")
         self.weather_temp.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.weather_temp.setStyleSheet(
