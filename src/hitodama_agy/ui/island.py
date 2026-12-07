@@ -1,42 +1,74 @@
-"""Hitodama-style top-center Dynamic Island, Control Centre, and response view."""
+"""Kitodama top-anchored movable pure-black Dynamic Island & 8-tab Control Centre."""
 
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPaintEvent, QWheelEvent
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
-    QScrollArea,
+    QStackedWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from hitodama_agy import pc_actions
 from hitodama_agy.hivemind import HiveMindStore
+from hitodama_agy.ui.tabs import (
+    AppsTab,
+    ClipboardTab,
+    ControlsTab,
+    PowerTab,
+    SettingsTab,
+    ShelfTab,
+    StatsTab,
+    TodayTab,
+    WallpaperTab,
+)
+from hitodama_agy.ui.theme import (
+    BORDER_SUBTLE,
+    GOLD_ACCENT,
+    GOLD_BG,
+    GOLD_INK,
+    PURE_BLACK,
+    SOUL_CYAN,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TILE_BG,
+    TILE_SUB_BG,
+    KitodamaSettings,
+)
 
-INK_BG = "#0B0D14"
-CARD_BG = "#121622"
-BORDER_COLOR = "#232836"
-CREAM_TEXT = "#F3EDDF"
-MUTED_TEXT = "#8E96AA"
-SOUL_ACCENT = "#8CD8FF"
+TAB_NAMES = [
+    "Controls",
+    "Today",
+    "Stats",
+    "Clipboard",
+    "Shelf",
+    "Apps",
+    "Wallpaper",
+    "Power",
+]
 
 
 class SoulOrb(QWidget):
-    """Minimal glowing Hitodama soul orb indicator."""
+    """Minimal glowing Kitodama soul orb indicator."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedSize(14, 14)
+        self.setFixedSize(16, 16)
         self._active = False
 
     def set_active(self, active: bool) -> None:
@@ -47,35 +79,42 @@ class SoulOrb(QWidget):
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        core = QColor("#8CD8FF" if self._active else "#5FC6E6")
-        halo = QColor("#8CD8FF")
-        halo.setAlpha(95 if self._active else 45)
+        core = QColor(SOUL_CYAN if self._active else "#62C9ED")
+        halo = QColor(SOUL_CYAN)
+        halo.setAlpha(105 if self._active else 48)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(halo)
-        painter.drawEllipse(1, 1, 12, 12)
+        painter.drawEllipse(1, 1, 14, 14)
         painter.setBrush(core)
-        painter.drawEllipse(3, 3, 8, 8)
+        painter.drawEllipse(4, 4, 8, 8)
+        painter.end()
 
 
-class HitodamaIsland(QWidget):
-    """Top-center Dynamic Island pill expanding on scroll/click into Control Centre."""
+class KitodamaIsland(QWidget):
+    """Movable pure-black top notch & 8-tab Control Centre for Kitodama."""
 
     submit_prompt = Signal(str)
     request_circle = Signal()
     request_dictate = Signal()
     request_voice_command = Signal()
+    settings_changed = Signal(object)
 
     def __init__(
         self,
         store: HiveMindStore,
         on_thermal_mode: Callable[[str], object] | None = None,
+        settings: KitodamaSettings | None = None,
     ) -> None:
         super().__init__()
         self.store = store
         self.on_thermal_mode = on_thermal_mode
+        self.settings = settings or KitodamaSettings.load()
         self._expanded = False
-        self._collapsed_size = (210, 34)
-        self._expanded_size = (520, 390)
+        self._collapsed_size = (232, 32)
+        self._expanded_size = (700, 448)
+        self._drag_offset: QPoint | None = None
+        self._drag_moved = False
+        self._current_tab_idx = 0
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -86,277 +125,422 @@ class HitodamaIsland(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(6, 4, 6, 6)
+        root.setContentsMargins(0, 0, 0, 4)
+        root.setSpacing(0)
 
         self.shell = QFrame()
-        self.shell.setObjectName("IslandShell")
+        self.shell.setObjectName("KitodamaShell")
         self.shell.setStyleSheet(
             f"""
-            #IslandShell {{
-                background-color: {INK_BG};
-                border: 1px solid {BORDER_COLOR};
-                border-radius: 17px;
+            #KitodamaShell {{
+                background-color: {PURE_BLACK};
+                border-left: 1px solid #1E1E1E;
+                border-right: 1px solid #1E1E1E;
+                border-bottom: 1px solid #222222;
+                border-top: none;
+                border-top-left-radius: 0px;
+                border-top-right-radius: 0px;
+                border-bottom-left-radius: 22px;
+                border-bottom-right-radius: 22px;
             }}
             QLabel {{
-                color: {CREAM_TEXT};
-                font-family: 'Segoe UI';
-            }}
-            QLineEdit {{
-                background-color: {CARD_BG};
-                color: {CREAM_TEXT};
-                border: 1px solid {BORDER_COLOR};
-                border-radius: 8px;
-                padding: 6px 10px;
-                font-size: 12px;
-            }}
-            QPushButton {{
-                background-color: {CARD_BG};
-                color: {CREAM_TEXT};
-                border: 1px solid {BORDER_COLOR};
-                border-radius: 8px;
-                padding: 5px 9px;
-                font-size: 11px;
-            }}
-            QPushButton:hover {{
-                border-color: {SOUL_ACCENT};
-            }}
-            QCheckBox {{
-                color: {CREAM_TEXT};
-                font-size: 11px;
-                spacing: 6px;
+                color: {TEXT_PRIMARY};
+                background: transparent;
+                font-family: "Segoe UI", system-ui, sans-serif;
             }}
             """
         )
-        root.addWidget(self.shell)
-
         shell_layout = QVBoxLayout(self.shell)
-        shell_layout.setContentsMargins(12, 6, 12, 8)
+        shell_layout.setContentsMargins(14, 6, 14, 10)
         shell_layout.setSpacing(8)
 
-        # Compact header pill
-        header = QHBoxLayout()
-        header.setSpacing(8)
+        # ── Collapsed Notch Pill Row ──────────────────────────────────────
+        self.pill_bar = QWidget()
+        self.pill_bar.setFixedHeight(22)
+        pill_row = QHBoxLayout(self.pill_bar)
+        pill_row.setContentsMargins(2, 0, 2, 0)
+        pill_row.setSpacing(8)
+
         self.orb = SoulOrb()
-        self.status_label = QLabel("人魂  Hitodama")
-        self.status_label.setStyleSheet(f"font-size: 12px; font-weight: 600; color: {CREAM_TEXT};")
-        self.hint_label = QLabel("Scroll ↓")
-        self.hint_label.setStyleSheet(f"font-size: 10px; color: {MUTED_TEXT};")
-        header.addWidget(self.orb)
-        header.addWidget(self.status_label, 1)
-        header.addWidget(self.hint_label)
-        shell_layout.addLayout(header)
+        self.pill_title = QLabel("Kitodama")
+        self.pill_title.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {TEXT_PRIMARY};")
+        self.status_label = QLabel("Ready")
+        self.status_label.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
+        self.scroll_hint = QLabel("Scroll ↓")
+        self.scroll_hint.setStyleSheet(f"font-size: 10px; font-weight: 600; color: {GOLD_ACCENT};")
 
-        # Expandable Control Centre + Response body
-        self.body = QWidget()
-        self.body.setVisible(False)
-        body_layout = QVBoxLayout(self.body)
-        body_layout.setContentsMargins(0, 4, 0, 0)
-        body_layout.setSpacing(8)
+        pill_row.addWidget(self.orb)
+        pill_row.addWidget(self.pill_title)
+        pill_row.addWidget(self.status_label, 1)
+        pill_row.addWidget(self.scroll_hint)
+        shell_layout.addWidget(self.pill_bar)
 
-        # Prompt bar
-        prompt_row = QHBoxLayout()
-        self.prompt_input = QLineEdit()
-        self.prompt_input.setPlaceholderText("Command Antigravity CLI (Hydrogen)...")
-        self.prompt_input.returnPressed.connect(self._on_submit)
-        btn_circle = QPushButton("Circle")
-        btn_circle.clicked.connect(self.request_circle.emit)
-        btn_mic = QPushButton("Talk")
-        btn_mic.clicked.connect(self.request_voice_command.emit)
-        btn_dict = QPushButton("Dictate")
-        btn_dict.clicked.connect(self.request_dictate.emit)
-        prompt_row.addWidget(self.prompt_input, 1)
-        prompt_row.addWidget(btn_circle)
-        prompt_row.addWidget(btn_mic)
-        prompt_row.addWidget(btn_dict)
-        body_layout.addLayout(prompt_row)
+        # ── Expanded Control Centre Container ─────────────────────────────
+        self.panel = QWidget()
+        self.panel.setStyleSheet("background: transparent;")
+        panel_lay = QVBoxLayout(self.panel)
+        panel_lay.setContentsMargins(0, 0, 0, 0)
+        panel_lay.setSpacing(8)
 
-        # Response area
-        self.response_box = QLabel("Ready on isolated agy server.")
-        self.response_box.setWordWrap(True)
-        self.response_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.response_box.setStyleSheet(
-            f"background-color: {CARD_BG}; border: 1px solid {BORDER_COLOR}; "
-            f"border-radius: 8px; padding: 8px; font-size: 12px; color: {CREAM_TEXT};"
+        # Top Bar: Settings Pencil | 8 Tabs | Pin + Collapse
+        nav_row = QHBoxLayout()
+        nav_row.setSpacing(4)
+
+        self.btn_settings = QPushButton("✎")
+        self.btn_settings.setToolTip("Kitodama Loadout & Settings")
+        self.btn_settings.setFixedSize(28, 28)
+        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.setStyleSheet(self._circle_btn_style(False))
+        self.btn_settings.clicked.connect(lambda: self.select_tab(8))
+        nav_row.addWidget(self.btn_settings)
+
+        self.orb_expanded = SoulOrb()
+        nav_row.addWidget(self.orb_expanded)
+        nav_row.addStretch(1)
+
+        self._tab_btns: list[QPushButton] = []
+        for idx, name in enumerate(TAB_NAMES):
+            btn = QPushButton(name)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFixedHeight(28)
+            btn.clicked.connect(lambda _c, i=idx: self.select_tab(i))
+            self._tab_btns.append(btn)
+            nav_row.addWidget(btn)
+
+        nav_row.addStretch(1)
+
+        self.btn_pin = QPushButton("🔒" if self.settings.pinned else "🔓")
+        self.btn_pin.setToolTip("Pin Control Centre open")
+        self.btn_pin.setFixedSize(28, 28)
+        self.btn_pin.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pin.setStyleSheet(self._circle_btn_style(self.settings.pinned))
+        self.btn_pin.clicked.connect(self._toggle_pin)
+        nav_row.addWidget(self.btn_pin)
+
+        self.btn_collapse = QPushButton("▲")
+        self.btn_collapse.setToolTip("Collapse notch")
+        self.btn_collapse.setFixedSize(28, 28)
+        self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_collapse.setStyleSheet(self._circle_btn_style(False))
+        self.btn_collapse.clicked.connect(lambda: self.set_expanded(False))
+        nav_row.addWidget(self.btn_collapse)
+
+        panel_lay.addLayout(nav_row)
+
+        # Stacked Tabs (0..7 = Control Centre tabs, 8 = Settings)
+        self.tabs_stack = QStackedWidget()
+        self.tabs_stack.setStyleSheet("background: transparent;")
+
+        self.controls_tab = ControlsTab(
+            on_thermal_mode=self.on_thermal_mode,
+            on_toggle_dnd=self._on_dnd_changed,
+            dnd_enabled=self.settings.dnd_enabled,
         )
-        resp_scroll = QScrollArea()
-        resp_scroll.setWidgetResizable(True)
-        resp_scroll.setFixedHeight(96)
-        resp_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        resp_scroll.setStyleSheet("background: transparent; border: none;")
-        resp_scroll.viewport().setStyleSheet("background: transparent;")
-        resp_scroll.setWidget(self.response_box)
-        body_layout.addWidget(resp_scroll)
+        self.today_tab = TodayTab(
+            store=self.store,
+            default_pomodoro_min=self.settings.pomodoro_minutes,
+        )
+        self.stats_tab = StatsTab()
+        self.clipboard_tab = ClipboardTab(store=self.store)
+        self.shelf_tab = ShelfTab(
+            initial_items=self.settings.shelf_items,
+            on_change=self._on_shelf_changed,
+        )
+        self.apps_tab = AppsTab(starred=self.settings.starred_apps)
+        self.wallpaper_tab = WallpaperTab(initial_folder=self.settings.wallpaper_folder)
+        self.power_tab = PowerTab()
+        self.settings_tab = SettingsTab(
+            store=self.store,
+            settings=self.settings,
+            on_settings_saved=self._on_settings_saved,
+            on_reset_position=self.recenter_top,
+            on_back=lambda: self.select_tab(self._current_tab_idx),
+        )
 
-        # Control Centre: Quick Apps + Media + Thermal
-        ctrl_grid = QGridLayout()
-        ctrl_grid.setSpacing(6)
-        quick_apps: list[tuple[str, Callable[[], object]]] = [
-            ("YouTube", lambda: pc_actions.launch_app("youtube")),
-            ("Discord", lambda: pc_actions.launch_app("discord")),
-            ("Apple Music", lambda: pc_actions.launch_app("apple_music")),
-            ("Brave", lambda: pc_actions.launch_app("brave")),
-            ("Antigravity", lambda: pc_actions.launch_app("antigravity")),
-            ("VS Code", lambda: pc_actions.launch_app("vscode")),
-        ]
-        for idx, (label, app_fn) in enumerate(quick_apps):
-            b = QPushButton(label)
-            b.clicked.connect(lambda _=False, cb=app_fn: cb())
-            ctrl_grid.addWidget(b, 0, idx)
+        for tab_widget in (
+            self.controls_tab,
+            self.today_tab,
+            self.stats_tab,
+            self.clipboard_tab,
+            self.shelf_tab,
+            self.apps_tab,
+            self.wallpaper_tab,
+            self.power_tab,
+            self.settings_tab,
+        ):
+            self.tabs_stack.addWidget(tab_widget)
 
-        media_modes: list[tuple[str, Callable[[], object]]] = [
-            ("Prev", lambda: self._send_media("prev")),
-            ("Play/Pause", lambda: self._send_media("playpause")),
-            ("Next", lambda: self._send_media("next")),
-            ("Quiet", lambda: self._trigger_mode("quiet")),
-            ("Balanced", lambda: self._trigger_mode("balanced")),
-            ("G-Mode", lambda: self._trigger_mode("gmode")),
-        ]
-        for idx, (label, mode_fn) in enumerate(media_modes):
-            b = QPushButton(label)
-            b.clicked.connect(lambda _=False, cb=mode_fn: cb())
-            ctrl_grid.addWidget(b, 1, idx)
-        body_layout.addLayout(ctrl_grid)
+        panel_lay.addWidget(self.tabs_stack, 1)
 
-        # To-Do list preview
-        self.todo_header = QLabel("TO-DO LIST")
-        self.todo_header.setFixedHeight(16)
-        self.todo_header.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {MUTED_TEXT};")
-        body_layout.addWidget(self.todo_header)
+        # Collapsible AI Response Strip (hidden until used)
+        self.response_view = QTextEdit()
+        self.response_view.setReadOnly(True)
+        self.response_view.setFixedHeight(64)
+        self.response_view.setStyleSheet(
+            f"QTextEdit {{ background: {TILE_SUB_BG}; color: {TEXT_PRIMARY}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 12px; "
+            f"padding: 6px 8px; font-size: 11px; }}"
+        )
+        self.response_view.hide()
+        panel_lay.addWidget(self.response_view)
 
-        self.todo_host = QWidget()
-        self.todo_container = QVBoxLayout(self.todo_host)
-        self.todo_container.setContentsMargins(0, 0, 0, 0)
-        self.todo_container.setSpacing(4)
-        body_layout.addWidget(self.todo_host)
-        body_layout.addStretch(1)
+        # Bottom Integrated Kitodama Ask & Voice Bar
+        ask_bar = QFrame()
+        ask_bar.setStyleSheet(
+            f"background: {TILE_BG}; border: 1px solid {BORDER_SUBTLE}; border-radius: 14px;"
+        )
+        ask_lay = QHBoxLayout(ask_bar)
+        ask_lay.setContentsMargins(8, 5, 8, 5)
+        ask_lay.setSpacing(6)
 
-        footer = QHBoxLayout()
-        btn_collapse = QPushButton("Collapse ↑")
-        btn_collapse.clicked.connect(lambda: self.set_expanded(False))
-        footer.addStretch(1)
-        footer.addWidget(btn_collapse)
-        body_layout.addLayout(footer)
+        self.prompt_input = QLineEdit()
+        self.prompt_input.setPlaceholderText("Ask Kitodama (Antigravity) or say a command...")
+        self.prompt_input.setStyleSheet(
+            f"QLineEdit {{ background: transparent; color: {TEXT_PRIMARY}; "
+            f"border: none; font-size: 11px; padding: 2px 4px; }}"
+        )
+        self.prompt_input.returnPressed.connect(self._on_submit)
+        ask_lay.addWidget(self.prompt_input, 1)
 
-        shell_layout.addWidget(self.body)
+        pill_btn_css = f"""
+            QPushButton {{
+                background: #202020;
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_SUBTLE};
+                border-radius: 10px;
+                padding: 4px 8px;
+                font-size: 10px;
+                font-weight: 600;
+            }}
+            QPushButton:hover {{ border-color: {GOLD_ACCENT}; color: {GOLD_ACCENT}; }}
+        """
+        btn_circle = QPushButton("◎ Circle")
+        btn_circle.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_circle.setStyleSheet(pill_btn_css)
+        btn_circle.clicked.connect(self.request_circle.emit)
+
+        btn_voice = QPushButton("🎙 Talk")
+        btn_voice.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_voice.setStyleSheet(pill_btn_css)
+        btn_voice.clicked.connect(self.request_voice_command.emit)
+
+        btn_dictate = QPushButton("✍ Dictate")
+        btn_dictate.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_dictate.setStyleSheet(pill_btn_css)
+        btn_dictate.clicked.connect(self.request_dictate.emit)
+
+        btn_send = QPushButton("→")
+        btn_send.setFixedSize(26, 24)
+        btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_send.setStyleSheet(
+            f"QPushButton {{ background: {GOLD_ACCENT}; color: {GOLD_INK}; border: none; "
+            f"border-radius: 8px; font-weight: 800; }}"
+        )
+        btn_send.clicked.connect(self._on_submit)
+
+        ask_lay.addWidget(btn_circle)
+        ask_lay.addWidget(btn_voice)
+        ask_lay.addWidget(btn_dictate)
+        ask_lay.addWidget(btn_send)
+        panel_lay.addWidget(ask_bar)
+
+        self.panel.hide()
+        shell_layout.addWidget(self.panel, 1)
+        root.addWidget(self.shell)
 
         self._anim = QPropertyAnimation(self, b"geometry")
         self._anim.setDuration(190)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        self._apply_geometry(expanded=False, animate=False)
-        self.refresh_todos()
+        self.select_tab(0)
+        self.setGeometry(self._target_geometry(expanded=False))
 
     @staticmethod
-    def _send_media(cmd: str) -> None:
-        vk_map = {"playpause": 0xB3, "next": 0xB0, "prev": 0xB1}
-        vk = vk_map.get(cmd, 0xB3)
-        ps = (
-            '$sig="[DllImport(\\"user32.dll\\")] public static extern void '
-            'keybd_event(byte bVk,byte bScan,uint dwFlags,UIntPtr dwExtraInfo);"; '
-            "$t=Add-Type -MemberDefinition $sig -Name 'MK' -PassThru; "
-            f"$t::keybd_event({vk},0,0,[UIntPtr]::Zero); "
-            f"$t::keybd_event({vk},0,2,[UIntPtr]::Zero)"
+    def _circle_btn_style(active: bool) -> str:
+        if active:
+            return (
+                f"QPushButton {{ background: {GOLD_BG}; color: {GOLD_ACCENT}; "
+                f"border: 1px solid {GOLD_ACCENT}; border-radius: 14px; font-size: 12px; }}"
+            )
+        return (
+            f"QPushButton {{ background: #161616; color: {TEXT_MUTED}; "
+            f"border: 1px solid {BORDER_SUBTLE}; border-radius: 14px; font-size: 12px; }}"
+            f"QPushButton:hover {{ color: {TEXT_PRIMARY}; border-color: #3A3A3A; }}"
         )
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
 
-    def _trigger_mode(self, mode: str) -> None:
-        if self.on_thermal_mode is not None:
-            self.on_thermal_mode(mode)
-        else:
-            pc_actions.set_thermal_mode(mode)
+    def select_tab(self, index: int) -> None:
+        """Switch active Control Centre tab (0..7) or Settings (8)."""
+        if 0 <= index < len(TAB_NAMES):
+            self._current_tab_idx = index
+        self.tabs_stack.setCurrentIndex(index)
+        for i, btn in enumerate(self._tab_btns):
+            active = i == index
+            if active:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background: {GOLD_BG}; color: {GOLD_ACCENT}; "
+                    f"border: none; border-radius: 11px; padding: 3px 9px; "
+                    f"font-size: 11px; font-weight: 700; }}"
+                )
+            else:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background: transparent; color: {TEXT_MUTED}; "
+                    f"border: none; border-radius: 11px; padding: 3px 9px; "
+                    f"font-size: 11px; font-weight: 600; }}"
+                    f"QPushButton:hover {{ color: {TEXT_PRIMARY}; }}"
+                )
+        self.btn_settings.setStyleSheet(self._circle_btn_style(index == 8))
+        if index == 1:
+            self.today_tab.refresh_data()
+        elif index == 2:
+            self.stats_tab.refresh_async()
 
-    def _on_submit(self) -> None:
-        text = self.prompt_input.text().strip()
-        if text:
-            self.prompt_input.clear()
-            self.submit_prompt.emit(text)
-
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        delta = event.angleDelta().y()
-        if delta < 0 and not self._expanded:
-            self.set_expanded(True)
-        elif delta > 0 and self._expanded:
-            self.set_expanded(False)
-
-    def mousePressEvent(self, event: object) -> None:
-        del event
-        if not self._expanded:
-            self.set_expanded(True)
-
-    def _target_rect(self, expanded: bool) -> QRect:
+    def _screen_rect(self) -> QRect:
         screen = QGuiApplication.primaryScreen()
-        geo = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
+        return screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
+
+    def _current_anchor_center_x(self, geom: QRect) -> int:
+        if self.settings.island_x is not None:
+            return self.settings.island_x
+        return geom.center().x()
+
+    def _target_geometry(self, expanded: bool) -> QRect:
+        geom = self._screen_rect()
         w, h = self._expanded_size if expanded else self._collapsed_size
-        x = geo.left() + (geo.width() - w) // 2
-        y = geo.top() + 8
+        cx = self._current_anchor_center_x(geom)
+        x = max(geom.left() + 8, min(cx - w // 2, geom.right() - w - 8))
+        y = max(geom.top(), min(self.settings.island_y, geom.bottom() - h - 8))
         return QRect(x, y, w, h)
 
-    def _apply_geometry(self, expanded: bool, animate: bool) -> None:
-        target = self._target_rect(expanded)
-        if not animate:
-            self.setGeometry(target)
+    def recenter_top(self) -> None:
+        """Reset notch back to top-center (y = 0) of primary screen."""
+        self.settings.island_x = None
+        self.settings.island_y = 0
+        self.settings.save()
+        self.setGeometry(self._target_geometry(self._expanded))
+
+    def set_expanded(self, expanded: bool) -> None:
+        if self._expanded == expanded:
             return
+        self._expanded = expanded
+        if expanded:
+            self.pill_bar.hide()
+            self.panel.show()
+            self.today_tab.refresh_data()
+        else:
+            self.panel.hide()
+            self.pill_bar.show()
+
+        target = self._target_geometry(expanded)
         self._anim.stop()
         self._anim.setStartValue(self.geometry())
         self._anim.setEndValue(target)
         self._anim.start()
 
-    def set_expanded(self, expanded: bool) -> None:
-        """Expand or collapse the Dynamic Island."""
-        self._expanded = expanded
-        self.body.setVisible(expanded)
-        self.hint_label.setText("Scroll ↑" if expanded else "Scroll ↓")
-        if expanded:
-            self.refresh_todos()
-            self.activateWindow()
-            self.prompt_input.setFocus()
-        self._apply_geometry(expanded=expanded, animate=True)
+    def _toggle_pin(self) -> None:
+        self.settings.pinned = not self.settings.pinned
+        self.settings.save()
+        self.btn_pin.setText("🔒" if self.settings.pinned else "🔓")
+        self.btn_pin.setStyleSheet(self._circle_btn_style(self.settings.pinned))
 
-    def set_busy(self, busy: bool, status: str) -> None:
-        """Update the orb glow and status label."""
+    def _on_dnd_changed(self, enabled: bool) -> None:
+        self.settings.dnd_enabled = enabled
+        self.settings.save()
+
+    def _on_shelf_changed(self, items: list[str]) -> None:
+        self.settings.shelf_items = items
+        self.settings.save()
+
+    def _on_settings_saved(self, new_settings: KitodamaSettings) -> None:
+        self.settings = new_settings
+        self.settings_changed.emit(new_settings)
+        self.set_status("Loadout saved")
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta().y()
+        if delta < 0 and not self._expanded:
+            self.set_expanded(True)
+        elif delta > 0 and self._expanded and not self.settings.pinned:
+            self.set_expanded(False)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos_y = int(event.position().y())
+            if not self._expanded or pos_y <= 44:
+                self._drag_offset = (
+                    event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                )
+                self._drag_moved = False
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            target = event.globalPosition().toPoint() - self._drag_offset
+            geom = self._screen_rect()
+            clamped_x = max(geom.left(), min(target.x(), geom.right() - self.width()))
+            clamped_y = max(geom.top(), min(target.y(), geom.bottom() - self.height()))
+            self.move(clamped_x, clamped_y)
+            self._drag_moved = True
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
+            self._drag_offset = None
+            if self._drag_moved:
+                self.settings.island_x = self.x() + self.width() // 2
+                self.settings.island_y = max(0, self.y())
+                self.settings.save()
+            elif not self._expanded:
+                self.set_expanded(True)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _on_submit(self) -> None:
+        text = self.prompt_input.text().strip()
+        if not text:
+            return
+        self.prompt_input.clear()
+        self.submit_prompt.emit(text)
+
+    def set_status(self, status: str) -> None:
+        self.status_label.setText(status[:28])
+
+    def set_busy(self, busy: bool, status: str = "") -> None:
         self.orb.set_active(busy)
-        self.status_label.setText(status)
+        self.orb_expanded.set_active(busy)
+        if status:
+            self.set_status(status)
+        if busy:
+            self.response_view.clear()
+            self.response_view.show()
+            if not self._expanded:
+                self.set_expanded(True)
+
+    def append_chunk(self, chunk: str) -> None:
+        self.response_view.show()
+        cursor = self.response_view.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        cursor.insertText(chunk)
+        self.response_view.setTextCursor(cursor)
+        self.response_view.ensureCursorVisible()
+
+    def refresh_todos(self) -> None:
+        self.today_tab.refresh_data()
 
     def show_response(self, text: str) -> None:
-        """Display response text inside the expanded Island."""
-        self.response_box.setText(text)
+        self.orb.set_active(False)
+        self.orb_expanded.set_active(False)
+        self.set_status("Ready")
+        self.response_view.setPlainText(text)
+        self.response_view.show()
+        self.today_tab.refresh_data()
         if not self._expanded:
             self.set_expanded(True)
 
-    def append_chunk(self, chunk: str) -> None:
-        """Append streamed response tokens to the Island response box."""
-        cur = self.response_box.text()
-        if cur in {"Ready on isolated agy server.", "Thinking..."}:
-            cur = ""
-        self.response_box.setText(cur + chunk)
 
-    def refresh_todos(self) -> None:
-        """Reload to-do items from HiveMindStore into the Control Centre."""
-        while self.todo_container.count():
-            child = self.todo_container.takeAt(0)
-            if child is not None:
-                widget = child.widget()
-                if widget is not None:
-                    widget.setParent(None)
-                    widget.deleteLater()
-
-        all_items = self.store.list_todos(include_done=True)
-        done_count = sum(1 for item in all_items if item.done)
-        self.todo_header.setText(f"TO-DO LIST  {done_count} / {len(all_items)}")
-
-        open_items = [item for item in all_items if not item.done][:4]
-        if not open_items:
-            empty = QLabel("No pending tasks.")
-            empty.setStyleSheet(f"font-size: 11px; color: {MUTED_TEXT};")
-            self.todo_container.addWidget(empty)
-            return
-
-        for item in open_items:
-            cb = QCheckBox(item.title)
-            cb.toggled.connect(lambda checked, tid=item.id: self._complete_todo(checked, tid))
-            self.todo_container.addWidget(cb)
-
-    def _complete_todo(self, checked: bool, todo_id: str) -> None:
-        if checked:
-            self.store.complete_todo(todo_id)
-            self.refresh_todos()
+# Backward-compatible alias
+HitodamaIsland = KitodamaIsland

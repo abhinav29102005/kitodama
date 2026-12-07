@@ -1,0 +1,435 @@
+"""Controls tab matching Hitodama Control Centre (tiles, volume slider, media bar)."""
+
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import subprocess
+import threading
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from hitodama_agy.ui.theme import (
+    BORDER_SUBTLE,
+    GOLD_ACCENT,
+    GOLD_INK,
+    MEDIA_BLUE,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TILE_BG,
+    TILE_HOVER,
+)
+
+_VK_MEDIA_NEXT_TRACK = 0xB0
+_VK_MEDIA_PREV_TRACK = 0xB1
+_VK_MEDIA_PLAY_PAUSE = 0xB3
+_VK_VOLUME_MUTE = 0xAD
+_VK_VOLUME_DOWN = 0xAE
+_VK_VOLUME_UP = 0xAF
+
+
+def _send_vk(vk: int) -> None:
+    try:
+        user32 = ctypes.windll.user32
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, 2, 0)
+    except Exception:
+        pass
+
+
+def _run_ps_async(script: str) -> None:
+    def _worker() -> None:
+        with contextlib.suppress(Exception):
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", script],
+                capture_output=True,
+                timeout=8,
+                check=False,
+            )
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _set_windows_volume_percent(pct: int) -> None:
+    """Set master volume smoothly via Windows Shell / CoreAudio SendKeys step or PowerShell."""
+    clamped = max(0, min(100, pct))
+    ps = (
+        "$w = New-Object -ComObject WScript.Shell; "
+        "$steps = [math]::Round(" + str(clamped) + " / 2); "
+        "1..50 | ForEach-Object { $w.SendKeys([char]174) }; "
+        "if ($steps -gt 0) { 1..$steps | ForEach-Object { $w.SendKeys([char]175) } }"
+    )
+    _run_ps_async(ps)
+
+
+class ControlTile(QPushButton):
+    """Rounded Hitodama control tile with active gold state."""
+
+    def __init__(self, icon: str, title: str, subtitle: str, active: bool = False) -> None:
+        super().__init__()
+        self._icon = icon
+        self._title = title
+        self._subtitle = subtitle
+        self._active = active
+        self.setCheckable(True)
+        self.setChecked(active)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(64)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(2)
+
+        top = QHBoxLayout()
+        self.icon_lbl = QLabel(icon)
+        self.icon_lbl.setStyleSheet("font-size: 16px; background: transparent;")
+        top.addWidget(self.icon_lbl)
+        top.addStretch(1)
+        lay.addLayout(top)
+
+        self.title_lbl = QLabel(title)
+        self.sub_lbl = QLabel(subtitle)
+        lay.addWidget(self.title_lbl)
+        lay.addWidget(self.sub_lbl)
+        self.toggled.connect(self._apply_style)
+        self._apply_style(active)
+
+    def set_subtitle(self, text: str) -> None:
+        self._subtitle = text
+        self.sub_lbl.setText(text)
+
+    def _apply_style(self, checked: bool) -> None:
+        self._active = checked
+        if checked:
+            self.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background: {GOLD_ACCENT};
+                    border: 1px solid {GOLD_ACCENT};
+                    border-radius: 16px;
+                    text-align: left;
+                }}
+                """
+            )
+            self.icon_lbl.setStyleSheet(
+                f"font-size: 16px; color: {GOLD_INK}; background: transparent;"
+            )
+            self.title_lbl.setStyleSheet(
+                f"font-size: 12px; font-weight: 700; color: {GOLD_INK}; background: transparent;"
+            )
+            self.sub_lbl.setStyleSheet(
+                f"font-size: 11px; color: {GOLD_INK}; background: transparent;"
+            )
+        else:
+            self.setStyleSheet(
+                f"""
+                QPushButton {{
+                    background: {TILE_BG};
+                    border: 1px solid {BORDER_SUBTLE};
+                    border-radius: 16px;
+                    text-align: left;
+                }}
+                QPushButton:hover {{
+                    background: {TILE_HOVER};
+                }}
+                """
+            )
+            self.icon_lbl.setStyleSheet(
+                f"font-size: 16px; color: {TEXT_PRIMARY}; background: transparent;"
+            )
+            self.title_lbl.setStyleSheet(
+                f"font-size: 12px; font-weight: 600; color: {TEXT_PRIMARY}; "
+                "background: transparent;"
+            )
+            self.sub_lbl.setStyleSheet(
+                f"font-size: 11px; color: {TEXT_MUTED}; background: transparent;"
+            )
+
+
+class ControlsTab(QWidget):
+    """Kitodama Controls tab: quick tiles, thermal pills, volume slider, and media bar."""
+
+    def __init__(
+        self,
+        on_thermal_mode: Callable[[str], object] | None = None,
+        on_toggle_dnd: Callable[[bool], None] | None = None,
+        dnd_enabled: bool = False,
+    ) -> None:
+        super().__init__()
+        self.on_thermal_mode = on_thermal_mode
+        self.on_toggle_dnd = on_toggle_dnd
+        self._playing = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        # 3x2 Control Tiles
+        grid = QGridLayout()
+        grid.setSpacing(8)
+
+        self.tile_wifi = ControlTile("📶", "Wi-Fi", "Connected", active=True)
+        self.tile_wifi.toggled.connect(self._on_wifi_toggled)
+
+        self.tile_bt = ControlTile("ᛒ", "Bluetooth", "On", active=True)
+        self.tile_bt.toggled.connect(lambda on: self.tile_bt.set_subtitle("On" if on else "Off"))
+
+        self.tile_audio = ControlTile("🔊", "Speakers", "Default Output", active=True)
+        self.tile_audio.toggled.connect(self._on_audio_toggled)
+
+        self.tile_dnd = ControlTile(
+            "🌙", "Do Not Disturb", "On" if dnd_enabled else "Off", active=dnd_enabled
+        )
+        self.tile_dnd.toggled.connect(self._on_dnd_toggled)
+
+        self.tile_night = ControlTile("☀", "Night Light", "Off", active=False)
+        self.tile_night.toggled.connect(self._on_night_toggled)
+
+        self.tile_dark = ControlTile("◐", "Pure Black", "Kitodama", active=True)
+        self.tile_dark.toggled.connect(self._on_dark_toggled)
+
+        tiles = [
+            self.tile_wifi,
+            self.tile_bt,
+            self.tile_audio,
+            self.tile_dnd,
+            self.tile_night,
+            self.tile_dark,
+        ]
+        for idx, tile in enumerate(tiles):
+            grid.addWidget(tile, idx // 3, idx % 3)
+        root.addLayout(grid)
+
+        # Dell G15 Thermal / Power Mode Strip
+        if self.on_thermal_mode is not None:
+            thermal_bar = QFrame()
+            thermal_bar.setStyleSheet(
+                f"background: {TILE_BG}; border: 1px solid {BORDER_SUBTLE}; border-radius: 14px;"
+            )
+            t_lay = QHBoxLayout(thermal_bar)
+            t_lay.setContentsMargins(12, 6, 12, 6)
+            t_lay.setSpacing(6)
+            t_lbl = QLabel("Thermal")
+            t_lbl.setStyleSheet(
+                f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
+            )
+            t_lay.addWidget(t_lbl)
+            t_lay.addStretch(1)
+
+            self._thermal_btns: dict[str, QPushButton] = {}
+            for mode, label in [
+                ("quiet", "Quiet"),
+                ("balanced", "Balanced"),
+                ("performance", "Perf"),
+                ("gmode", "G-Mode"),
+            ]:
+                btn = QPushButton(label)
+                btn.setCheckable(True)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet(self._thermal_btn_style(mode == "balanced"))
+                if mode == "balanced":
+                    btn.setChecked(True)
+                btn.clicked.connect(lambda _c, m=mode: self._select_thermal(m))
+                self._thermal_btns[mode] = btn
+                t_lay.addWidget(btn)
+            root.addWidget(thermal_bar)
+
+        # Full-width Volume Card
+        vol_card = QFrame()
+        vol_card.setStyleSheet(
+            f"background: {TILE_BG}; border: 1px solid {BORDER_SUBTLE}; border-radius: 16px;"
+        )
+        v_lay = QVBoxLayout(vol_card)
+        v_lay.setContentsMargins(14, 10, 14, 10)
+        v_lay.setSpacing(6)
+
+        v_head = QHBoxLayout()
+        v_title = QLabel("🔊  Volume")
+        v_title.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 600; border: none;"
+        )
+        self.vol_pct_lbl = QLabel("75%")
+        self.vol_pct_lbl.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
+        )
+        v_head.addWidget(v_title)
+        v_head.addStretch(1)
+        v_head.addWidget(self.vol_pct_lbl)
+        v_lay.addLayout(v_head)
+
+        self.vol_slider = QSlider(Qt.Orientation.Horizontal)
+        self.vol_slider.setRange(0, 100)
+        self.vol_slider.setValue(75)
+        self.vol_slider.setStyleSheet(
+            f"""
+            QSlider::groove:horizontal {{
+                height: 8px;
+                background: #242424;
+                border-radius: 4px;
+            }}
+            QSlider::sub-page:horizontal {{
+                background: {GOLD_ACCENT};
+                border-radius: 4px;
+            }}
+            QSlider::handle:horizontal {{
+                background: #FFFFFF;
+                width: 14px;
+                height: 14px;
+                margin: -3px 0;
+                border-radius: 7px;
+            }}
+            """
+        )
+        self.vol_slider.valueChanged.connect(lambda val: self.vol_pct_lbl.setText(f"{val}%"))
+        self.vol_slider.sliderReleased.connect(
+            lambda: _set_windows_volume_percent(self.vol_slider.value())
+        )
+        v_lay.addWidget(self.vol_slider)
+        root.addWidget(vol_card)
+
+        # Bottom Media Bar
+        media_card = QFrame()
+        media_card.setStyleSheet(
+            f"background: {TILE_BG}; border: 1px solid {BORDER_SUBTLE}; border-radius: 16px;"
+        )
+        m_lay = QHBoxLayout(media_card)
+        m_lay.setContentsMargins(14, 10, 14, 10)
+        m_lay.setSpacing(10)
+
+        badge = QLabel("♫")
+        badge.setFixedSize(36, 36)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setStyleSheet(
+            f"""
+            background: rgba(164, 204, 242, 0.14);
+            color: {MEDIA_BLUE};
+            border: 1px solid rgba(164, 204, 242, 0.25);
+            border-radius: 10px;
+            font-size: 16px;
+            """
+        )
+        m_lay.addWidget(badge)
+
+        info = QVBoxLayout()
+        info.setSpacing(1)
+        self.media_title = QLabel("System Media")
+        self.media_title.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 12px; font-weight: 600; border: none;"
+        )
+        self.media_sub = QLabel("Windows Media Controls")
+        self.media_sub.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; border: none;")
+        info.addWidget(self.media_title)
+        info.addWidget(self.media_sub)
+        m_lay.addLayout(info, 1)
+
+        btn_style = f"""
+            QPushButton {{
+                background: #1F1F1F;
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_SUBTLE};
+                border-radius: 14px;
+                font-size: 12px;
+                font-weight: 700;
+            }}
+            QPushButton:hover {{
+                background: #2C2C2C;
+            }}
+        """
+        self.btn_prev = QPushButton("⏮")
+        self.btn_prev.setFixedSize(30, 30)
+        self.btn_prev.setStyleSheet(btn_style)
+        self.btn_prev.clicked.connect(lambda: _send_vk(_VK_MEDIA_PREV_TRACK))
+
+        self.btn_play = QPushButton("▶")
+        self.btn_play.setFixedSize(34, 34)
+        self.btn_play.setStyleSheet(
+            f"""
+            QPushButton {{
+                background: {MEDIA_BLUE};
+                color: #09131D;
+                border: none;
+                border-radius: 17px;
+                font-size: 13px;
+                font-weight: 800;
+            }}
+            QPushButton:hover {{ background: #BFE0FF; }}
+            """
+        )
+        self.btn_play.clicked.connect(self._toggle_media_play)
+
+        self.btn_next = QPushButton("⏭")
+        self.btn_next.setFixedSize(30, 30)
+        self.btn_next.setStyleSheet(btn_style)
+        self.btn_next.clicked.connect(lambda: _send_vk(_VK_MEDIA_NEXT_TRACK))
+
+        m_lay.addWidget(self.btn_prev)
+        m_lay.addWidget(self.btn_play)
+        m_lay.addWidget(self.btn_next)
+        root.addWidget(media_card)
+        root.addStretch(1)
+
+    @staticmethod
+    def _thermal_btn_style(active: bool) -> str:
+        if active:
+            return (
+                f"QPushButton {{ background: {GOLD_ACCENT}; color: {GOLD_INK}; border: none; "
+                f"border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 700; }}"
+            )
+        return (
+            f"QPushButton {{ background: #1D1D1D; color: {TEXT_MUTED}; border: none; "
+            f"border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 600; }}"
+            f"QPushButton:hover {{ color: {TEXT_PRIMARY}; background: #292929; }}"
+        )
+
+    def _select_thermal(self, mode: str) -> None:
+        for k, btn in self._thermal_btns.items():
+            btn.setChecked(k == mode)
+            btn.setStyleSheet(self._thermal_btn_style(k == mode))
+        if self.on_thermal_mode is not None:
+            threading.Thread(
+                target=lambda: self.on_thermal_mode and self.on_thermal_mode(mode),
+                daemon=True,
+            ).start()
+
+    def _on_wifi_toggled(self, on: bool) -> None:
+        self.tile_wifi.set_subtitle("Connected" if on else "Opened Settings")
+        if not on:
+            _run_ps_async("Start-Process ms-settings:network-wifi")
+
+    def _on_audio_toggled(self, on: bool) -> None:
+        _send_vk(_VK_VOLUME_MUTE)
+        self.tile_audio.set_subtitle("Default Output" if on else "Muted")
+
+    def _on_dnd_toggled(self, on: bool) -> None:
+        self.tile_dnd.set_subtitle("On" if on else "Off")
+        if self.on_toggle_dnd is not None:
+            self.on_toggle_dnd(on)
+
+    def _on_night_toggled(self, on: bool) -> None:
+        self.tile_night.set_subtitle("Opened" if on else "Off")
+        _run_ps_async("Start-Process ms-settings:nightlight")
+
+    def _on_dark_toggled(self, on: bool) -> None:
+        self.tile_dark.set_subtitle("Dark" if on else "Light")
+        val = "0" if on else "1"
+        _run_ps_async(
+            "Set-ItemProperty -Path "
+            "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' "
+            f"-Name AppsUseLightTheme -Value {val}"
+        )
+
+    def _toggle_media_play(self) -> None:
+        _send_vk(_VK_MEDIA_PLAY_PAUSE)
+        self._playing = not self._playing
+        self.btn_play.setText("❚❚" if self._playing else "▶")

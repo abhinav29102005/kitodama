@@ -29,6 +29,7 @@ dev = [
 ]
 
 [project.scripts]
+kitodama = "hitodama_agy.app:main"
 hitodama-agy = "hitodama_agy.app:main"
 hitodama-mcp = "hitodama_agy.mcp_server:main"
 

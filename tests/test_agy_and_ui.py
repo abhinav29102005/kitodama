@@ -13,8 +13,9 @@ from hitodama_agy import pc_actions
 from hitodama_agy.agy_server import AgyCliServer, find_agy_executable
 from hitodama_agy.hivemind import HiveMindStore
 from hitodama_agy.scheduler import RoutineScheduler
-from hitodama_agy.ui.island import HitodamaIsland
+from hitodama_agy.ui.island import KitodamaIsland
 from hitodama_agy.ui.overlay import crop_screenshot
+from hitodama_agy.ui.theme import PURE_BLACK, KitodamaSettings
 
 
 def test_find_agy_and_validation() -> None:
@@ -48,17 +49,42 @@ def test_scheduler_parse_and_reload(tmp_path: Path) -> None:
         sched.stop()
 
 
+def test_kitodama_settings_roundtrip(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "kitodama_settings.json"
+    s = KitodamaSettings(pinned=True, island_x=450, island_y=12, personality="True Chad")
+    s.save(cfg_path)
+    loaded = KitodamaSettings.load(cfg_path)
+    assert loaded.pinned is True
+    assert loaded.island_x == 450
+    assert loaded.island_y == 12
+    assert loaded.personality == "True Chad"
+
+
 def test_island_offscreen_ui(tmp_path: Path) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
     store = HiveMindStore(base_dir=tmp_path)
-    store.add_todo("Verify Island UI")
-    island = HitodamaIsland(store=store)
+    store.add_todo("Verify Kitodama UI")
+    settings = KitodamaSettings(island_x=640, island_y=0)
+    island = KitodamaIsland(store=store, settings=settings)
+    assert PURE_BLACK in island.shell.styleSheet()
+    assert island.pill_title.text() == "Kitodama"
+
     island.show()
     island.set_expanded(True)
     app.processEvents()
-    assert island.body.isVisible() is True
-    assert "0 / 1" in island.todo_header.text()
+    assert island.panel.isVisible() is True
+    assert island.tabs_stack.count() == 9
+
+    for tab_idx in range(9):
+        island.select_tab(tab_idx)
+        app.processEvents()
+        assert island.tabs_stack.currentIndex() == tab_idx
+
+    assert island.today_tab.td_count_lbl.text() == "0/1"
+    island.today_tab._set_pomodoro(10)
+    assert island.today_tab.pomo_readout.text() == "0 h   10 min"
+
     island.close()
     del app
 

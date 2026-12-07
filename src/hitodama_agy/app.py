@@ -17,8 +17,9 @@ from hitodama_agy.hivemind import HiveMindStore
 from hitodama_agy.hotkeys import GlobalHotkeyManager
 from hitodama_agy.scheduler import RoutineScheduler
 from hitodama_agy.stt import LocalWhisperSTT
-from hitodama_agy.ui.island import HitodamaIsland
+from hitodama_agy.ui.island import KitodamaIsland
 from hitodama_agy.ui.overlay import CircleAskOverlay
+from hitodama_agy.ui.theme import KitodamaSettings
 from hitodama_agy.ui.tray import HitodamaTray
 
 logger = logging.getLogger(__name__)
@@ -44,11 +45,16 @@ class HitodamaApp:
         self.qt_app.setQuitOnLastWindowClosed(False)
 
         self.store = HiveMindStore()
-        self.server = AgyCliServer(store=self.store)
-        self.stt = LocalWhisperSTT()
+        self.settings = KitodamaSettings.load()
+        self.server = AgyCliServer(store=self.store, model=self.settings.model)
+        self.stt = LocalWhisperSTT(model_size=self.settings.whisper_model)
         self.bridge = AppBridge()
 
-        self.island = HitodamaIsland(store=self.store, on_thermal_mode=pc_actions.set_thermal_mode)
+        self.island = KitodamaIsland(
+            store=self.store,
+            on_thermal_mode=pc_actions.set_thermal_mode,
+            settings=self.settings,
+        )
         self.overlay = CircleAskOverlay(captures_dir=self.store.captures_dir)
         self.tray = HitodamaTray(
             on_toggle_island=self._toggle_island,
@@ -89,9 +95,15 @@ class HitodamaApp:
         self.island.request_circle.connect(self.overlay.start_capture)
         self.island.request_dictate.connect(self._toggle_dictation)
         self.island.request_voice_command.connect(lambda: self._handle_command_trigger(None))
+        self.island.settings_changed.connect(self._on_settings_changed)
 
         self.overlay.captured.connect(lambda img, p: self._run_ask(p, Path(img), "capture"))
         self.overlay.voice_requested.connect(self._voice_about_image)
+
+    def _on_settings_changed(self, new_settings: KitodamaSettings) -> None:
+        self.settings = new_settings
+        self.server.model = new_settings.model
+        self.stt.model_size = new_settings.whisper_model
 
     def _toggle_island(self) -> None:
         self.island.set_expanded(not self.island._expanded)

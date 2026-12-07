@@ -35,10 +35,10 @@ class HitodamaTray(QSystemTrayIcon):
         on_quit: Callable[[], None],
     ) -> None:
         super().__init__(_make_orb_icon())
-        self.setToolTip("Hitodama-AGY (Antigravity CLI)")
+        self.setToolTip("Kitodama · Antigravity Companion")
 
         menu = QMenu()
-        act_island = QAction("Toggle Control Island", menu)
+        act_island = QAction("Toggle Kitodama Control Centre", menu)
         act_island.triggered.connect(on_toggle_island)
         menu.addAction(act_island)
 
