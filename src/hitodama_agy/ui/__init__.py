@@ -1,1 +1,1 @@
-"""Hitodama-AGY PySide6 desktop UI components."""
+"""Kitodama PySide6 desktop UI components."""

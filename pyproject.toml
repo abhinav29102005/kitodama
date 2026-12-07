@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "hitodama-agy"
 version = "0.1.0"
-description = "Hitodama-style Windows voice & Circle-to-Ask desktop companion backed by a dedicated Antigravity CLI (agy acp) server and shared MCP Hive Mind"
+description = "Kitodama — Pure-black movable Windows Dynamic Island, continuous Voice Mode, Circle-to-Ask, and 8-tab Control Centre backed by an isolated Antigravity CLI (gemini-4-hydrogen-medium) and shared MCP Hive Mind"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "apscheduler>=3.10.4",

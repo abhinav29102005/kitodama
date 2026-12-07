@@ -1,4 +1,4 @@
-"""Apps, Wallpaper, and Power tabs matching Hitodama Control Centre."""
+"""Apps, Wallpaper, and Power tabs for Kitodama Control Centre."""
 
 from __future__ import annotations
 
@@ -357,7 +357,7 @@ class WallpaperTab(QWidget):
 
 
 class PowerTab(QWidget):
-    """4-tile Power Control Centre tab matching Hitodama UI."""
+    """4-tile Power Control Centre tab for Kitodama."""
 
     def __init__(self) -> None:
         super().__init__()

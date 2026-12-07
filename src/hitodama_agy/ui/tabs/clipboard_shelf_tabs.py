@@ -1,4 +1,4 @@
-"""Clipboard & Shelf tabs matching Hitodama Control Centre."""
+"""Clipboard & Shelf tabs for Kitodama Control Centre."""
 
 from __future__ import annotations
 
@@ -234,7 +234,7 @@ class ClipboardTab(QWidget):
 
 
 class ShelfTab(QWidget):
-    """Drag-and-drop quick file shelf matching Hitodama's Shelf tab."""
+    """Drag-and-drop quick file shelf for Kitodama."""
 
     def __init__(self, initial_items: list[str] | None = None, on_change: object = None) -> None:
         super().__init__()

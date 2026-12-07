@@ -1,4 +1,4 @@
-"""Controls tab matching Hitodama Control Centre (tiles, volume slider, media bar)."""
+"""Controls tab for Kitodama Control Centre (tiles, volume slider, GSMTC media bar)."""
 
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ def _set_windows_volume_percent(pct: int) -> None:
 
 
 class ControlTile(QPushButton):
-    """Rounded Hitodama control tile with crisp monochrome vector glyph."""
+    """Rounded Kitodama control tile with crisp monochrome vector glyph."""
 
     def __init__(self, icon_name: str, title: str, subtitle: str, active: bool = False) -> None:
         super().__init__()

@@ -1,4 +1,4 @@
-"""System tray menu for Hitodama-AGY."""
+"""System tray menu for Kitodama."""
 
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ def _make_orb_icon() -> QIcon:
     return QIcon(pix)
 
 
-class HitodamaTray(QSystemTrayIcon):
-    """Tray icon exposing Hitodama-AGY actions."""
+class KitodamaTray(QSystemTrayIcon):
+    """Tray icon exposing Kitodama actions."""
 
     def __init__(
         self,

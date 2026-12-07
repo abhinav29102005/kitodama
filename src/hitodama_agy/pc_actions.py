@@ -1,4 +1,4 @@
-"""Safe Windows PC actions executed by Hitodama-AGY and the shared MCP server."""
+"""Safe Windows PC actions executed by Kitodama and the shared MCP server."""
 
 from __future__ import annotations
 

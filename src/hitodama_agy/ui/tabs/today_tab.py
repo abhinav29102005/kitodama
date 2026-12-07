@@ -1,4 +1,4 @@
-"""Today tab matching Hitodama UI: split clock, weather, week strip, Pomodoro, and Todos."""
+"""Today tab for Kitodama: split clock, weather, week strip, Pomodoro, and Todos."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class _WeatherBridge(QObject):
 
 
 class PomodoroRing(QWidget):
-    """Circular gold countdown ring matching Hitodama's Today tab timer."""
+    """Circular gold countdown ring for Kitodama Today tab timer."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -77,7 +77,7 @@ class PomodoroRing(QWidget):
 
 
 class TodayTab(QWidget):
-    """Hitodama Today tab: clock, weather, 7-day calendar + Next routine, Pomodoro, Today todos."""
+    """Kitodama Today tab: clock, weather, 7-day calendar + Next routine, Pomodoro, Today todos."""
 
     def __init__(self, store: HiveMindStore, default_pomodoro_min: int = 5) -> None:
         super().__init__()

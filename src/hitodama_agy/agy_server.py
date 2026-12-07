@@ -167,7 +167,7 @@ class AgyCliServer:
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": {"name": "hitodama-agy", "version": "0.1.0"},
+                "clientInfo": {"name": "kitodama", "version": "0.1.0"},
             },
             timeout=20.0,
         )
@@ -210,7 +210,7 @@ class AgyCliServer:
     ) -> str:
         """Send a text or screenshot prompt to the isolated CLI server and save to Hive Mind."""
         system_prefix = (
-            "You are Hitodama-AGY running in an isolated Antigravity CLI server. "
+            "You are Kitodama running in an isolated Antigravity CLI server. "
             "Use the hitodama_hivemind MCP tools when asked to launch apps, search web, "
             "switch thermal modes (quiet/balanced/performance/gmode), manage todos/routines, "
             "or recall/save memories. Keep answers concise and direct.\n\nUser request: "
@@ -253,7 +253,7 @@ class AgyCliServer:
             content=f"Prompt: {prompt.strip()}\n\nAnswer: {reply_text}",
             tags=[save_kind, "hydrogen"],
             image_path=str(image_path) if image_path else None,
-            source="hitodama-agy",
+            source="kitodama",
         )
         return reply_text
 
@@ -336,7 +336,7 @@ class LocalTriggerServer:
 
             def do_GET(self) -> None:
                 if self.path == "/health":
-                    self._send_json(200, {"status": "ok", "service": "hitodama-agy"})
+                    self._send_json(200, {"status": "ok", "service": "kitodama"})
                 elif self.path.startswith("/hivemind/recent"):
                     items = [m.model_dump() for m in parent.store.recent_memories(limit=10)]
                     self._send_json(200, {"items": items})

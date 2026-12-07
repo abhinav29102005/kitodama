@@ -1,4 +1,4 @@
-"""Stats tab matching Hitodama UI: native Win32 CPU/GPU/RAM rings, Top apps, Disk, Uptime."""
+"""Stats tab for Kitodama: native Win32 CPU/GPU/RAM rings, Top apps, Disk, Network & Uptime."""
 
 from __future__ import annotations
 

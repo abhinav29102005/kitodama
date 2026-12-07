@@ -1,4 +1,4 @@
-"""Main desktop application wiring Hitodama UI, Whisper STT, scheduler, and agy CLI server."""
+"""Main desktop application wiring Kitodama UI, Whisper STT, scheduler, and agy CLI server."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from hitodama_agy.stt import LocalWhisperSTT
 from hitodama_agy.ui.island import KitodamaIsland
 from hitodama_agy.ui.overlay import CircleAskOverlay
 from hitodama_agy.ui.theme import KitodamaSettings
-from hitodama_agy.ui.tray import HitodamaTray
+from hitodama_agy.ui.tray import KitodamaTray
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +40,8 @@ class AppBridge(QObject):
     sig_error = Signal(str)
 
 
-class HitodamaApp:
-    """Coordinates Hitodama-AGY lifecycle."""
+class KitodamaApp:
+    """Coordinates Kitodama desktop companion lifecycle."""
 
     def __init__(self) -> None:
         self.qt_app = QApplication(sys.argv)
@@ -61,7 +61,7 @@ class HitodamaApp:
             settings=self.settings,
         )
         self.overlay = CircleAskOverlay(captures_dir=self.store.captures_dir)
-        self.tray = HitodamaTray(
+        self.tray = KitodamaTray(
             on_toggle_island=self._toggle_island,
             on_circle=self.bridge.sig_circle.emit,
             on_dictate=self.bridge.sig_dictate.emit,
@@ -315,12 +315,15 @@ class HitodamaApp:
 
 
 def main() -> None:
-    """Entry point for hitodama-agy."""
+    """Entry point for Kitodama."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    app = HitodamaApp()
+    app = KitodamaApp()
     raise SystemExit(app.run())
+
+
+HitodamaApp = KitodamaApp
 
 
 if __name__ == "__main__":

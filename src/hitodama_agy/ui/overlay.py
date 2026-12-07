@@ -1,4 +1,4 @@
-"""Hitodama-style Circle-to-Ask fullscreen screen freeze & region capture overlay."""
+"""Kitodama Circle-to-Ask fullscreen screen freeze & region capture overlay."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def crop_screenshot(
 
     dest_dir = output_dir if output_dir is not None else Path(tempfile.gettempdir())
     dest_dir.mkdir(parents=True, exist_ok=True)
-    out_path = dest_dir / f"hitodama_circle_{uuid.uuid4().hex[:8]}.png"
+    out_path = dest_dir / f"kitodama_circle_{uuid.uuid4().hex[:8]}.png"
     cropped = source_image.crop(clamped)
     cropped.save(out_path, format="PNG")
     return out_path

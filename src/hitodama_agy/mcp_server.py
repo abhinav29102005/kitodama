@@ -120,7 +120,7 @@ def pc_type_text(text: str) -> str:
 
 @mcp.tool()
 def pc_trigger_capture() -> str:
-    """Ask the running Hitodama-AGY desktop app to open Circle-to-Ask on screen."""
+    """Ask the running Kitodama desktop app to open Circle-to-Ask on screen."""
     req = urllib.request.Request(
         "http://127.0.0.1:4790/trigger/circle",
         data=b"{}",
