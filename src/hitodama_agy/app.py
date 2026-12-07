@@ -143,11 +143,32 @@ class HitodamaApp:
             return
 
         if not self.stt.is_recording:
-            self.island.set_voice_listening(True)
-            self.island.set_busy(True, "🎙 Listening (Voice Mode)...")
-            self.stt.start_recording()
+            try:
+                self.island.set_voice_listening(True)
+                self.island.set_busy(True, "Listening (Voice Mode)...")
+                self.island.append_chunk(
+                    "Listening... Speak now (auto-sends on pause, or click Stop Voice).\n"
+                )
+                self.stt.start_recording()
+                threading.Thread(target=self._watch_voice_silence, daemon=True).start()
+            except Exception as exc:
+                self.island.set_voice_listening(False)
+                self.bridge.sig_error.emit(f"Microphone error: {exc}")
             return
 
+        self._submit_recorded_voice()
+
+    def _watch_voice_silence(self) -> None:
+        """Auto-stop Voice Mode after speech + 1.3s pause (or 15s max)."""
+        started = time.monotonic()
+        while self.stt.is_recording:
+            time.sleep(0.15)
+            sil = self.stt.silence_seconds_after_speech()
+            if (sil is not None and sil >= 1.3) or (time.monotonic() - started >= 15.0):
+                self.bridge.sig_command.emit(None)
+                return
+
+    def _submit_recorded_voice(self) -> None:
         self.island.set_voice_listening(False)
 
         def _finish_cmd() -> None:
@@ -157,6 +178,8 @@ class HitodamaApp:
                 if not text:
                     self.bridge.sig_done.emit("No speech detected.")
                     return
+                self.bridge.sig_busy.emit(True, "Thinking (Hydrogen Medium)...")
+                self.bridge.sig_chunk.emit(f"You: {text}\n\n")
                 self._execute_ask_sync(text, None, "command", speak_reply=True)
             except Exception as exc:
                 self.bridge.sig_error.emit(str(exc))

@@ -22,6 +22,8 @@ class LocalWhisperSTT:
         self._frames: list[np.ndarray[Any, Any]] = []
         self._stream: sd.InputStream | None = None
         self._recording = False
+        self._heard_speech = False
+        self._last_speech_ts = 0.0
 
     def _ensure_model(self, force_cpu: bool = False) -> WhisperModel:
         with self._model_lock:
@@ -56,8 +58,12 @@ class LocalWhisperSTT:
         """Start capturing mono 16kHz audio frames from the default microphone."""
         if self._recording:
             return
+        import time
+
         self._frames = []
         self._recording = True
+        self._heard_speech = False
+        self._last_speech_ts = time.monotonic()
 
         def _callback(
             indata: np.ndarray[Any, Any],
@@ -67,7 +73,12 @@ class LocalWhisperSTT:
         ) -> None:
             del frames, time_info, status
             if self._recording:
-                self._frames.append(indata.copy())
+                chunk = indata.copy()
+                self._frames.append(chunk)
+                rms = float(np.sqrt(np.mean(np.square(chunk))))
+                if rms > 0.012:
+                    self._heard_speech = True
+                    self._last_speech_ts = time.monotonic()
 
         self._stream = sd.InputStream(
             samplerate=self.sample_rate,
@@ -76,6 +87,14 @@ class LocalWhisperSTT:
             callback=_callback,
         )
         self._stream.start()
+
+    def silence_seconds_after_speech(self) -> float | None:
+        """Return seconds of silence since last speech, or None if no speech heard yet."""
+        if not self._recording or not self._heard_speech:
+            return None
+        import time
+
+        return time.monotonic() - self._last_speech_ts
 
     def stop_and_transcribe(self) -> str:
         """Stop recording and return the transcribed text."""
@@ -96,12 +115,12 @@ class LocalWhisperSTT:
 
         model = self._ensure_model()
         try:
-            segments, _ = model.transcribe(audio, vad_filter=True, beam_size=1)
+            segments, _ = model.transcribe(audio, vad_filter=False, beam_size=1)
             seg_list = list(segments)
         except Exception as exc:
             if "cublas" in str(exc).lower() or "cuda" in str(exc).lower():
                 model = self._ensure_model(force_cpu=True)
-                segments, _ = model.transcribe(audio, vad_filter=True, beam_size=1)
+                segments, _ = model.transcribe(audio, vad_filter=False, beam_size=1)
                 seg_list = list(segments)
             else:
                 raise
