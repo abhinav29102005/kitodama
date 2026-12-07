@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+import threading
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hitodama_agy.agy_server import find_agy_executable
 from hitodama_agy.hivemind import HiveMindStore
 from hitodama_agy.ui.theme import (
     BORDER_SUBTLE,
@@ -28,6 +31,10 @@ from hitodama_agy.ui.theme import (
     TILE_SUB_BG,
     KitodamaSettings,
 )
+
+
+class _AuthBridge(QObject):
+    status_ready = Signal(str)
 
 
 class SettingsTab(QWidget):
@@ -47,6 +54,8 @@ class SettingsTab(QWidget):
         self._on_saved = on_settings_saved
         self._on_reset_pos = on_reset_position
         self._on_back = on_back
+        self._auth_bridge = _AuthBridge()
+        self._auth_bridge.status_ready.connect(self._on_auth_status)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -152,6 +161,37 @@ class SettingsTab(QWidget):
 
         root.addWidget(cfg)
 
+        # Antigravity CLI Account Card
+        auth_card = QFrame()
+        auth_card.setStyleSheet(
+            f"background: {TILE_BG}; border: 1px solid {BORDER_SUBTLE}; border-radius: 16px;"
+        )
+        a_lay = QHBoxLayout(auth_card)
+        a_lay.setContentsMargins(14, 10, 14, 10)
+        a_lay.setSpacing(8)
+        self.auth_status_lbl = QLabel("Antigravity CLI: Checking login...")
+        self.auth_status_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 11px; border: none;")
+        btn_check_auth = QPushButton("Check Quota")
+        btn_check_auth.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_check_auth.setStyleSheet(
+            f"QPushButton {{ background: #202020; color: {TEXT_PRIMARY}; border: none; "
+            f"border-radius: 9px; padding: 4px 10px; font-size: 11px; }}"
+        )
+        btn_check_auth.clicked.connect(self.refresh_auth_status)
+
+        btn_login = QPushButton("Login / Switch")
+        btn_login.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_login.setStyleSheet(
+            f"QPushButton {{ background: {GOLD_ACCENT}; color: {GOLD_INK}; border: none; "
+            f"border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 700; }}"
+        )
+        btn_login.clicked.connect(self._launch_agy_login)
+        a_lay.addWidget(self.auth_status_lbl, 1)
+        a_lay.addWidget(btn_check_auth)
+        a_lay.addWidget(btn_login)
+        root.addWidget(auth_card)
+        self.refresh_auth_status()
+
         # Hotkeys + Actions footer
         foot = QHBoxLayout()
         foot.setSpacing(8)
@@ -187,6 +227,44 @@ class SettingsTab(QWidget):
         lbl = QLabel(text)
         lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; border: none;")
         return lbl
+
+    def refresh_auth_status(self) -> None:
+        """Check Antigravity CLI login/quota silently in background."""
+
+        def _worker() -> None:
+            try:
+                agy = find_agy_executable()
+                res = subprocess.run(
+                    [agy, "usage"],
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    lines = [ln.strip().replace("\t", " · ") for ln in res.stdout.splitlines()]
+                    summary = " | ".join(lines[:2])[:72]
+                    self._auth_bridge.status_ready.emit(f"Antigravity Signed In · {summary}")
+                else:
+                    self._auth_bridge.status_ready.emit(
+                        "Antigravity: Not signed in (click Login / Switch)"
+                    )
+            except Exception as exc:
+                self._auth_bridge.status_ready.emit(f"Antigravity CLI: {exc}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_auth_status(self, text: str) -> None:
+        self.auth_status_lbl.setText(text)
+
+    def _launch_agy_login(self) -> None:
+        try:
+            agy = find_agy_executable()
+            subprocess.Popen(["cmd.exe", "/k", agy], close_fds=True)
+            self.auth_status_lbl.setText("Opened Antigravity CLI terminal for login...")
+        except Exception as exc:
+            self.auth_status_lbl.setText(f"Could not launch agy: {exc}")
 
     def _save(self) -> None:
         self.settings.model = self.model_combo.currentText()

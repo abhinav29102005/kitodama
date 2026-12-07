@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
 import threading
 import time
@@ -141,9 +142,12 @@ class HitodamaApp:
             return
 
         if not self.stt.is_recording:
-            self.island.set_busy(True, "Listening (Command)...")
+            self.island.set_voice_listening(True)
+            self.island.set_busy(True, "🎙 Listening (Voice Mode)...")
             self.stt.start_recording()
             return
+
+        self.island.set_voice_listening(False)
 
         def _finish_cmd() -> None:
             self.bridge.sig_busy.emit(True, "Transcribing...")
@@ -152,7 +156,7 @@ class HitodamaApp:
                 if not text:
                     self.bridge.sig_done.emit("No speech detected.")
                     return
-                self._execute_ask_sync(text, None, "command")
+                self._execute_ask_sync(text, None, "command", speak_reply=True)
             except Exception as exc:
                 self.bridge.sig_error.emit(str(exc))
 
@@ -184,6 +188,7 @@ class HitodamaApp:
         prompt: str,
         image_path: Path | None,
         save_kind: str,
+        speak_reply: bool = False,
     ) -> None:
         try:
             reply = self.server.ask(
@@ -193,16 +198,41 @@ class HitodamaApp:
                 save_kind=save_kind,
             )
             self.bridge.sig_done.emit(reply)
+            if speak_reply and reply.strip():
+                self._speak_text_async(reply)
         except Exception as exc:
             self.bridge.sig_error.emit(str(exc))
 
+    @staticmethod
+    def _speak_text_async(text: str) -> None:
+        """Speak Antigravity Voice Mode reply aloud via Windows SpeechSynthesizer."""
+        spoken = " ".join(text.strip().split())[:420].replace("'", " ")
+        if not spoken:
+            return
+        ps = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+            "$s.Rate = 1; "
+            f"$s.Speak('{spoken}')"
+        )
+        threading.Thread(
+            target=lambda: subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True,
+                timeout=30,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ),
+            daemon=True,
+        ).start()
+
     def _on_ask_done(self, text: str) -> None:
-        self.island.set_busy(False, "人魂  Hitodama")
+        self.island.set_busy(False, "Ready")
         self.island.show_response(text)
         self.island.refresh_todos()
 
     def _on_ask_error(self, err: str) -> None:
-        self.island.set_busy(False, "人魂  Error")
+        self.island.set_busy(False, "Error")
         self.island.show_response(f"Error: {err}")
 
     def run(self) -> int:

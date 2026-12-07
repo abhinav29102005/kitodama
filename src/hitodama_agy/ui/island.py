@@ -4,9 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, Qt, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
+    QCursor,
+    QEnterEvent,
     QGuiApplication,
     QMouseEvent,
     QPainter,
@@ -14,6 +25,8 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -115,6 +128,13 @@ class KitodamaIsland(QWidget):
         self._drag_offset: QPoint | None = None
         self._drag_moved = False
         self._current_tab_idx = 0
+        self._busy = False
+        self._voice_mode_active = False
+
+        self._leave_timer = QTimer(self)
+        self._leave_timer.setSingleShot(True)
+        self._leave_timer.setInterval(350)
+        self._leave_timer.timeout.connect(self._maybe_minimize_on_leave)
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -319,10 +339,31 @@ class KitodamaIsland(QWidget):
         btn_circle.setStyleSheet(pill_btn_css)
         btn_circle.clicked.connect(self.request_circle.emit)
 
-        btn_voice = QPushButton("🎙 Talk")
+        btn_voice = QPushButton("🎙 Voice Mode")
+        btn_voice.setCheckable(True)
         btn_voice.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_voice.setStyleSheet(pill_btn_css)
-        btn_voice.clicked.connect(self.request_voice_command.emit)
+        btn_voice.setStyleSheet(
+            f"""
+            QPushButton {{
+                background: #202020;
+                color: {TEXT_PRIMARY};
+                border: 1px solid {BORDER_SUBTLE};
+                border-radius: 10px;
+                padding: 4px 8px;
+                font-size: 10px;
+                font-weight: 600;
+            }}
+            QPushButton:checked {{
+                background: {GOLD_ACCENT};
+                color: {GOLD_INK};
+                border-color: {GOLD_ACCENT};
+                font-weight: 700;
+            }}
+            QPushButton:hover {{ border-color: {GOLD_ACCENT}; }}
+            """
+        )
+        btn_voice.clicked.connect(self._on_voice_btn_clicked)
+        self.btn_voice_mode = btn_voice
 
         btn_dictate = QPushButton("✍ Dictate")
         btn_dictate.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -457,13 +498,56 @@ class KitodamaIsland(QWidget):
         self.settings_changed.emit(new_settings)
         self.set_status("Loadout saved")
 
+    def _on_voice_btn_clicked(self) -> None:
+        self.request_voice_command.emit()
+
+    def set_voice_listening(self, listening: bool) -> None:
+        """Update Voice Mode button and orb state."""
+        self._voice_mode_active = listening
+        self.btn_voice_mode.setChecked(listening)
+        self.btn_voice_mode.setText("⏹ Stop Voice" if listening else "🎙 Voice Mode")
+        self.orb.set_active(listening or self._busy)
+        self.orb_expanded.set_active(listening or self._busy)
+
+    def _cursor_inside_kitodama(self) -> bool:
+        return self.geometry().contains(QCursor.pos())
+
+    def _maybe_minimize_on_leave(self) -> None:
+        if not self._expanded or self.settings.pinned or self._busy or self._voice_mode_active:
+            return
+        if self._cursor_inside_kitodama():
+            return
+        if (
+            QApplication.activePopupWidget() is not None
+            or QApplication.activeModalWidget() is not None
+        ):
+            return
+        fw = self.focusWidget()
+        if isinstance(fw, (QLineEdit, QComboBox)):
+            return
+        self.set_expanded(False)
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        self._leave_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._expanded and not self.settings.pinned:
+            self._leave_timer.start()
+        super().leaveEvent(event)
+
     def changeEvent(self, event: QEvent) -> None:
-        """Minimize back to top notch when tapping/clicking anywhere outside on screen."""
+        """Minimize only if focus leaves AND cursor is outside the Kitodama area."""
         if (
             event.type() == QEvent.Type.ActivationChange
             and not self.isActiveWindow()
             and self._expanded
             and not self.settings.pinned
+            and not self._busy
+            and not self._voice_mode_active
+            and not self._cursor_inside_kitodama()
+            and QApplication.activePopupWidget() is None
+            and QApplication.activeModalWidget() is None
         ):
             self.set_expanded(False)
         super().changeEvent(event)
@@ -523,8 +607,9 @@ class KitodamaIsland(QWidget):
         self.status_label.setText(status[:28])
 
     def set_busy(self, busy: bool, status: str = "") -> None:
-        self.orb.set_active(busy)
-        self.orb_expanded.set_active(busy)
+        self._busy = busy
+        self.orb.set_active(busy or self._voice_mode_active)
+        self.orb_expanded.set_active(busy or self._voice_mode_active)
         if status:
             self.set_status(status)
         if busy:
@@ -545,8 +630,9 @@ class KitodamaIsland(QWidget):
         self.today_tab.refresh_data()
 
     def show_response(self, text: str) -> None:
-        self.orb.set_active(False)
-        self.orb_expanded.set_active(False)
+        self._busy = False
+        self.orb.set_active(self._voice_mode_active)
+        self.orb_expanded.set_active(self._voice_mode_active)
         self.set_status("Ready")
         self.response_view.setPlainText(text)
         self.response_view.show()
