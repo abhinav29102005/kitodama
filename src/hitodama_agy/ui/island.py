@@ -219,12 +219,16 @@ class HitodamaIsland(QWidget):
 
         # To-Do list preview
         self.todo_header = QLabel("TO-DO LIST")
+        self.todo_header.setFixedHeight(16)
         self.todo_header.setStyleSheet(f"font-size: 10px; font-weight: 700; color: {MUTED_TEXT};")
         body_layout.addWidget(self.todo_header)
 
-        self.todo_container = QVBoxLayout()
-        self.todo_container.setSpacing(3)
-        body_layout.addLayout(self.todo_container)
+        self.todo_host = QWidget()
+        self.todo_container = QVBoxLayout(self.todo_host)
+        self.todo_container.setContentsMargins(0, 0, 0, 0)
+        self.todo_container.setSpacing(4)
+        body_layout.addWidget(self.todo_host)
+        body_layout.addStretch(1)
 
         footer = QHBoxLayout()
         btn_collapse = QPushButton("Collapse ↑")
@@ -333,6 +337,7 @@ class HitodamaIsland(QWidget):
             if child is not None:
                 widget = child.widget()
                 if widget is not None:
+                    widget.setParent(None)
                     widget.deleteLater()
 
         all_items = self.store.list_todos(include_done=True)
