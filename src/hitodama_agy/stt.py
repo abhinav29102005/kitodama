@@ -96,6 +96,15 @@ class LocalWhisperSTT:
 
         return time.monotonic() - self._last_speech_ts
 
+    def cancel_recording(self) -> None:
+        """Stop microphone capture immediately without transcribing."""
+        self._recording = False
+        self._frames = []
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
+
     def stop_and_transcribe(self) -> str:
         """Stop recording and return the transcribed text."""
         if not self._recording:

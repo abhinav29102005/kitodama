@@ -32,6 +32,8 @@ class AppBridge(QObject):
     sig_circle = Signal()
     sig_dictate = Signal()
     sig_command = Signal(object)
+    sig_voice_turn_ready = Signal()
+    sig_voice_next_turn = Signal()
     sig_busy = Signal(bool, str)
     sig_chunk = Signal(str)
     sig_done = Signal(str)
@@ -50,6 +52,7 @@ class HitodamaApp:
         self.settings.model = "gemini-4-hydrogen-medium"
         self.server = AgyCliServer(store=self.store, model="gemini-4-hydrogen-medium")
         self.stt = LocalWhisperSTT(model_size=self.settings.whisper_model)
+        self._voice_mode_session = False
         self.bridge = AppBridge()
 
         self.island = KitodamaIsland(
@@ -88,6 +91,8 @@ class HitodamaApp:
         self.bridge.sig_circle.connect(self.overlay.start_capture)
         self.bridge.sig_dictate.connect(self._toggle_dictation)
         self.bridge.sig_command.connect(self._handle_command_trigger)
+        self.bridge.sig_voice_turn_ready.connect(self._submit_recorded_voice)
+        self.bridge.sig_voice_next_turn.connect(self._start_voice_turn)
         self.bridge.sig_busy.connect(self.island.set_busy)
         self.bridge.sig_chunk.connect(self.island.append_chunk)
         self.bridge.sig_done.connect(self._on_ask_done)
@@ -142,47 +147,66 @@ class HitodamaApp:
             self._run_ask(prompt.strip(), None, "command")
             return
 
-        if not self.stt.is_recording:
-            try:
-                self.island.set_voice_listening(True)
-                self.island.set_busy(True, "Listening (Voice Mode)...")
-                self.island.append_chunk(
-                    "Listening... Speak now (auto-sends on pause, or click Stop Voice).\n"
-                )
-                self.stt.start_recording()
-                threading.Thread(target=self._watch_voice_silence, daemon=True).start()
-            except Exception as exc:
-                self.island.set_voice_listening(False)
-                self.bridge.sig_error.emit(f"Microphone error: {exc}")
-            return
+        if not self._voice_mode_session:
+            self._voice_mode_session = True
+            self.island.set_voice_listening(True)
+            self._start_voice_turn()
+        else:
+            self._voice_mode_session = False
+            self.stt.cancel_recording()
+            self.island.set_voice_listening(False)
+            self.island.set_busy(False, "Ready")
 
-        self._submit_recorded_voice()
+    def _start_voice_turn(self) -> None:
+        if not self._voice_mode_session or self.stt.is_recording:
+            return
+        try:
+            self.island.set_voice_listening(True)
+            self.island.set_busy(True, "Listening (Voice Mode)...")
+            self.island.append_chunk(
+                "Listening... Speak now (Voice Mode stays active until you click Stop Voice).\n"
+            )
+            self.stt.start_recording()
+            threading.Thread(target=self._watch_voice_silence, daemon=True).start()
+        except Exception as exc:
+            self._voice_mode_session = False
+            self.island.set_voice_listening(False)
+            self.bridge.sig_error.emit(f"Microphone error: {exc}")
 
     def _watch_voice_silence(self) -> None:
-        """Auto-stop Voice Mode after speech + 1.3s pause (or 15s max)."""
+        """Auto-send a Voice Mode turn after speech + 1.3s pause (or 15s max)."""
         started = time.monotonic()
-        while self.stt.is_recording:
+        while self.stt.is_recording and self._voice_mode_session:
             time.sleep(0.15)
             sil = self.stt.silence_seconds_after_speech()
             if (sil is not None and sil >= 1.3) or (time.monotonic() - started >= 15.0):
-                self.bridge.sig_command.emit(None)
+                self.bridge.sig_voice_turn_ready.emit()
                 return
 
     def _submit_recorded_voice(self) -> None:
-        self.island.set_voice_listening(False)
+        if not self._voice_mode_session:
+            return
 
         def _finish_cmd() -> None:
             self.bridge.sig_busy.emit(True, "Transcribing...")
             try:
                 text = self.stt.stop_and_transcribe()
                 if not text:
-                    self.bridge.sig_done.emit("No speech detected.")
+                    if self._voice_mode_session:
+                        self.bridge.sig_voice_next_turn.emit()
+                    else:
+                        self.bridge.sig_done.emit("No speech detected.")
                     return
                 self.bridge.sig_busy.emit(True, "Thinking (Hydrogen Medium)...")
                 self.bridge.sig_chunk.emit(f"You: {text}\n\n")
-                self._execute_ask_sync(text, None, "command", speak_reply=True)
+                self._execute_ask_sync(text, None, "command", speak_reply=True, sync_tts=True)
+                if self._voice_mode_session:
+                    self.bridge.sig_voice_next_turn.emit()
             except Exception as exc:
                 self.bridge.sig_error.emit(str(exc))
+                if self._voice_mode_session:
+                    time.sleep(0.6)
+                    self.bridge.sig_voice_next_turn.emit()
 
         threading.Thread(target=_finish_cmd, daemon=True).start()
 
@@ -213,6 +237,7 @@ class HitodamaApp:
         image_path: Path | None,
         save_kind: str,
         speak_reply: bool = False,
+        sync_tts: bool = False,
     ) -> None:
         try:
             reply = self.server.ask(
@@ -223,13 +248,16 @@ class HitodamaApp:
             )
             self.bridge.sig_done.emit(reply)
             if speak_reply and reply.strip():
-                self._speak_text_async(reply)
+                if sync_tts:
+                    self._speak_text_sync(reply)
+                else:
+                    self._speak_text_async(reply)
         except Exception as exc:
             self.bridge.sig_error.emit(str(exc))
 
     @staticmethod
-    def _speak_text_async(text: str) -> None:
-        """Speak Antigravity Voice Mode reply aloud via Windows SpeechSynthesizer."""
+    def _speak_text_sync(text: str) -> None:
+        """Speak Antigravity Voice Mode reply aloud and wait until finished."""
         spoken = " ".join(text.strip().split())[:420].replace("'", " ")
         if not spoken:
             return
@@ -239,16 +267,17 @@ class HitodamaApp:
             "$s.Rate = 1; "
             f"$s.Speak('{spoken}')"
         )
-        threading.Thread(
-            target=lambda: subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps],
-                capture_output=True,
-                timeout=30,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ),
-            daemon=True,
-        ).start()
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True,
+            timeout=30,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+    @classmethod
+    def _speak_text_async(cls, text: str) -> None:
+        threading.Thread(target=lambda: cls._speak_text_sync(text), daemon=True).start()
 
     def _on_ask_done(self, text: str) -> None:
         self.island.set_busy(False, "Ready")
