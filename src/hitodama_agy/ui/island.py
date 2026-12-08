@@ -542,7 +542,9 @@ class KitodamaIsland(QWidget):
         cx = self._current_anchor_center_x(geom)
         w, h = self._collapsed_size
         top_y = max(geom.top(), self.settings.island_y)
-        return abs(pos.x() - cx) <= (w // 2 + 55) and (top_y - 8) <= pos.y() <= (top_y + h + 28)
+        if self._edge_hidden:
+            return abs(pos.x() - cx) <= (w // 2) and (top_y - 2) <= pos.y() <= (top_y + 6)
+        return abs(pos.x() - cx) <= (w // 2 + 4) and (top_y - 2) <= pos.y() <= (top_y + h + 2)
 
     def _hide_to_edge(self) -> None:
         if self._expanded or self.settings.pinned or self._busy or self._voice_mode_active:

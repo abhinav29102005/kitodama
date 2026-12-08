@@ -89,8 +89,11 @@ def test_island_offscreen_ui(tmp_path: Path) -> None:
 
     from PySide6.QtCore import QPoint
 
-    assert island._cursor_near_edge(QPoint(640, 10)) is True
+    assert island._cursor_near_edge(QPoint(640, 3)) is True
     assert island._cursor_near_edge(QPoint(640, 500)) is False
+    island._edge_hidden = True
+    assert island._cursor_near_edge(QPoint(640, 3)) is True
+    assert island._cursor_near_edge(QPoint(640, 20)) is False
 
     island.set_voice_listening(True)
     assert island.btn_voice_mode.isChecked() is True
