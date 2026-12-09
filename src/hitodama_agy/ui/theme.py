@@ -52,6 +52,9 @@ def make_transparent_scroll(widget: QWidget) -> QScrollArea:
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
             height: 0px;
         }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+            background: none;
+        }
         """
     )
     scroll.viewport().setStyleSheet("background: transparent;")
@@ -173,6 +176,9 @@ def make_vector_icon(name: str, color: str = TEXT_PRIMARY, size: int = 16) -> QI
         path.lineTo(s * 0.26, s * 0.82)
         path.closeSubpath()
         p.drawPath(path)
+    elif name == "chevron_up":
+        p.drawLine(QPointF(s * 0.24, s * 0.62), QPointF(s * 0.5, s * 0.36))
+        p.drawLine(QPointF(s * 0.5, s * 0.36), QPointF(s * 0.76, s * 0.62))
 
     p.end()
     return QIcon(pix)

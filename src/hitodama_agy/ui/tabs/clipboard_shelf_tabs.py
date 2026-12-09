@@ -31,6 +31,7 @@ from hitodama_agy.ui.theme import (
     TEXT_PRIMARY,
     TILE_BG,
     TILE_SUB_BG,
+    make_vector_icon,
 )
 
 
@@ -199,7 +200,13 @@ class ClipboardTab(QWidget):
 
     def _render_list(self) -> None:
         self.list_widget.clear()
-        for entry in self._filtered_items():
+        items = self._filtered_items()
+        if not items:
+            empty = QListWidgetItem("Clipboard empty · copy text or links")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list_widget.addItem(empty)
+            return
+        for entry in items:
             one_line = entry.replace("\n", " ")[:48]
             self.list_widget.addItem(QListWidgetItem(one_line))
         if self.list_widget.count() > 0:
@@ -371,9 +378,16 @@ class ShelfTab(QWidget):
 
     def _render(self) -> None:
         self.list_widget.clear()
-        for p_str in self._filtered():
+        items = self._filtered()
+        if not items:
+            empty = QListWidgetItem("Drop files here or click + Add File to pin")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list_widget.addItem(empty)
+            return
+        file_icon = make_vector_icon("file", GOLD_ACCENT, 14)
+        for p_str in items:
             p = Path(p_str)
-            item = QListWidgetItem(f"📄  {p.name}   ·   {p_str}")
+            item = QListWidgetItem(file_icon, f"  {p.name}   ·   {p_str}")
             item.setData(Qt.ItemDataRole.UserRole, p_str)
             self.list_widget.addItem(item)
 

@@ -220,9 +220,11 @@ class KitodamaIsland(QWidget):
         nav_row = QHBoxLayout()
         nav_row.setSpacing(4)
 
-        self.btn_settings = QPushButton("✎")
+        self.btn_settings = QPushButton()
         self.btn_settings.setToolTip("Kitodama Loadout & Settings")
         self.btn_settings.setFixedSize(28, 28)
+        self.btn_settings.setIcon(make_vector_icon("pen", TEXT_MUTED, 14))
+        self.btn_settings.setIconSize(QSize(14, 14))
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_settings.setStyleSheet(self._circle_btn_style(False))
         self.btn_settings.clicked.connect(lambda: self.select_tab(8))
@@ -259,9 +261,11 @@ class KitodamaIsland(QWidget):
         self.btn_pin.clicked.connect(self._toggle_pin)
         nav_row.addWidget(self.btn_pin)
 
-        self.btn_collapse = QPushButton("▲")
+        self.btn_collapse = QPushButton()
         self.btn_collapse.setToolTip("Collapse notch")
         self.btn_collapse.setFixedSize(28, 28)
+        self.btn_collapse.setIcon(make_vector_icon("chevron_up", TEXT_MUTED, 14))
+        self.btn_collapse.setIconSize(QSize(14, 14))
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setStyleSheet(self._circle_btn_style(False))
         self.btn_collapse.clicked.connect(lambda: self.set_expanded(False))
@@ -469,6 +473,9 @@ class KitodamaIsland(QWidget):
                     f"QPushButton:hover {{ color: {TEXT_PRIMARY}; }}"
                 )
         self.btn_settings.setStyleSheet(self._circle_btn_style(index == 8))
+        self.btn_settings.setIcon(
+            make_vector_icon("pen", GOLD_ACCENT if index == 8 else TEXT_MUTED, 14)
+        )
         if index == 0:
             self.controls_tab.refresh_async()
         elif index == 1:
