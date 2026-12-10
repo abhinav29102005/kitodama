@@ -113,6 +113,12 @@ def pc_set_thermal_mode(mode: str) -> str:
 
 
 @mcp.tool()
+def pc_set_cool_pc(enabled: bool = True) -> str:
+    """Cool the laptop via max-cooling Dell G15 fans (G-Mode) and 75% CPU boost cap."""
+    return pc_actions.set_cool_pc_mode(enabled=enabled)
+
+
+@mcp.tool()
 def pc_type_text(text: str) -> str:
     """Paste text at the active Windows cursor."""
     return pc_actions.type_at_cursor(text=text)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 from PySide6.QtCore import (
@@ -40,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hitodama_agy import pc_actions
 from hitodama_agy.hivemind import HiveMindStore
 from hitodama_agy.ui.tabs import (
     AppsTab,
@@ -252,7 +254,7 @@ class KitodamaIsland(QWidget):
         nav_row.addStretch(1)
 
         self.btn_cool = QPushButton()
-        self.btn_cool.setToolTip("Cool Mode (Quiet + DND + Cyan Glow)")
+        self.btn_cool.setToolTip("Cool PC (Max Fans + 75% CPU Cap)")
         self.btn_cool.setFixedSize(28, 28)
         self.btn_cool.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_cool.clicked.connect(self._toggle_cool_mode)
@@ -521,11 +523,15 @@ class KitodamaIsland(QWidget):
                 f"QPushButton {{ background: {COOL_BG}; border: 1px solid {COOL_CYAN}; "
                 "border-radius: 14px; }}"
             )
-            self.set_status("Cool Mode")
+            self.set_status("Cool PC")
             if trigger_system:
-                self.controls_tab.tile_dnd.setChecked(True)
-                if "quiet" in getattr(self.controls_tab, "_thermal_btns", {}):
-                    self.controls_tab._select_thermal("quiet")
+                threading.Thread(
+                    target=lambda: pc_actions.set_cool_pc_mode(True), daemon=True
+                ).start()
+                if "gmode" in getattr(self.controls_tab, "_thermal_btns", {}):
+                    for k, b in self.controls_tab._thermal_btns.items():
+                        b.setChecked(k == "gmode")
+                        b.setStyleSheet(self.controls_tab._thermal_btn_style(k == "gmode"))
         elif norm == "focus":
             self.btn_cool.setIcon(make_vector_icon("cool", TEXT_MUTED, 14))
             self.btn_cool.setStyleSheet(self._circle_btn_style(False))
@@ -550,8 +556,13 @@ class KitodamaIsland(QWidget):
             self.set_status("Ready")
             if trigger_system:
                 self.controls_tab.tile_dnd.setChecked(False)
+                threading.Thread(
+                    target=lambda: pc_actions.set_cool_pc_mode(False), daemon=True
+                ).start()
                 if "balanced" in getattr(self.controls_tab, "_thermal_btns", {}):
-                    self.controls_tab._select_thermal("balanced")
+                    for k, b in self.controls_tab._thermal_btns.items():
+                        b.setChecked(k == "balanced")
+                        b.setStyleSheet(self.controls_tab._thermal_btn_style(k == "balanced"))
 
     @staticmethod
     def _circle_btn_style(active: bool) -> str:

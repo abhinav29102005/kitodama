@@ -168,3 +168,39 @@ def type_at_cursor(text: str) -> str:
         kb.press("v")
         kb.release("v")
     return f"Pasted {len(cleaned)} characters at cursor"
+
+
+def set_cool_pc_mode(enabled: bool) -> str:
+    """Cool the laptop via max-cooling Dell G15 fans (G-Mode) and CPU boost cap (75%/100%)."""
+    max_pct = "75" if enabled else "100"
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    cmds = [
+        [
+            "powercfg",
+            "/setacvalueindex",
+            "SCHEME_CURRENT",
+            "SUB_PROCESSOR",
+            "PROCTHROTTLEMAX",
+            max_pct,
+        ],
+        [
+            "powercfg",
+            "/setdcvalueindex",
+            "SCHEME_CURRENT",
+            "SUB_PROCESSOR",
+            "PROCTHROTTLEMAX",
+            max_pct,
+        ],
+        ["powercfg", "/setactive", "SCHEME_CURRENT"],
+    ]
+    for cmd in cmds:
+        subprocess.run(cmd, capture_output=True, timeout=5, check=False, creationflags=no_win)
+
+    if GMODE_SCRIPT.exists():
+        set_thermal_mode("gmode" if enabled else "balanced")
+
+    return (
+        "Cool PC engaged: max cooling fans + 75% CPU cap"
+        if enabled
+        else "Cool PC disengaged: restored balanced fans + 100% CPU"
+    )

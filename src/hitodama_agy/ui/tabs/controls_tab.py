@@ -276,7 +276,7 @@ class ControlsTab(QWidget):
         km_lay = QHBoxLayout(modes_bar)
         km_lay.setContentsMargins(12, 6, 12, 6)
         km_lay.setSpacing(6)
-        km_lbl = QLabel("Kitodama Mode")
+        km_lbl = QLabel("Laptop Mode")
         km_lbl.setStyleSheet(
             f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
         )
@@ -286,7 +286,7 @@ class ControlsTab(QWidget):
         self._mode_btns: dict[str, QPushButton] = {}
         for m_key, m_label in [
             ("balanced", "Balanced"),
-            ("cool", "Cool"),
+            ("cool", "Cool PC"),
             ("focus", "Focus"),
             ("game", "Game"),
         ]:
