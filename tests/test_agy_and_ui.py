@@ -101,6 +101,15 @@ def test_island_offscreen_ui(tmp_path: Path) -> None:
     island.set_voice_listening(False)
     assert island.btn_voice_mode.isChecked() is False
 
+    island.set_mode("cool", trigger_system=False)
+    assert island.settings.active_mode == "cool"
+    assert island.status_label.text() == "Cool Mode"
+    island.set_mode("game", trigger_system=False)
+    assert island.settings.active_mode == "game"
+    assert island.status_label.text() == "Game Mode"
+    island.set_mode("balanced", trigger_system=False)
+    assert island.settings.active_mode == "balanced"
+
     island.close()
     del app
 

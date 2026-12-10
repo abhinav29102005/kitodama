@@ -54,6 +54,8 @@ from hitodama_agy.ui.tabs import (
 )
 from hitodama_agy.ui.theme import (
     BORDER_SUBTLE,
+    COOL_BG,
+    COOL_CYAN,
     GOLD_ACCENT,
     GOLD_BG,
     GOLD_INK,
@@ -80,24 +82,43 @@ TAB_NAMES = [
 
 
 class SoulOrb(QWidget):
-    """Minimal glowing Kitodama soul orb indicator."""
+    """Minimal glowing Kitodama soul orb indicator with optional breathing pulse."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(16, 16)
         self._active = False
+        self._mode = "balanced"
+        self._phase = 0
 
     def set_active(self, active: bool) -> None:
         self._active = active
+        self.update()
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = mode
+        self.update()
+
+    def step_pulse(self) -> None:
+        self._phase = (self._phase + 1) % 20
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        core = QColor(SOUL_CYAN if self._active else "#62C9ED")
-        halo = QColor(SOUL_CYAN)
-        halo.setAlpha(105 if self._active else 48)
+        mode_colors = {
+            "cool": COOL_CYAN,
+            "focus": "#A3C97D",
+            "game": "#E06C75",
+        }
+        accent = mode_colors.get(self._mode, SOUL_CYAN)
+        is_special = self._mode != "balanced"
+        core = QColor(accent if (self._active or is_special) else "#62C9ED")
+        halo = QColor(accent)
+        pulse = abs(10 - self._phase) / 10.0 if is_special else 0.5
+        alpha = int(120 if self._active else (60 + 95 * pulse if is_special else 48))
+        halo.setAlpha(alpha)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(halo)
         painter.drawEllipse(1, 1, 14, 14)
@@ -150,6 +171,10 @@ class KitodamaIsland(QWidget):
         self._proximity_timer.timeout.connect(self._check_edge_proximity)
         self._proximity_timer.start()
 
+        self._cool_pulse_timer = QTimer(self)
+        self._cool_pulse_timer.setInterval(90)
+        self._cool_pulse_timer.timeout.connect(self._step_cool_pulse)
+
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -164,26 +189,7 @@ class KitodamaIsland(QWidget):
 
         self.shell = QFrame()
         self.shell.setObjectName("KitodamaShell")
-        self.shell.setStyleSheet(
-            f"""
-            #KitodamaShell {{
-                background-color: {PURE_BLACK};
-                border-left: 1px solid #1E1E1E;
-                border-right: 1px solid #1E1E1E;
-                border-bottom: 1px solid #222222;
-                border-top: none;
-                border-top-left-radius: 0px;
-                border-top-right-radius: 0px;
-                border-bottom-left-radius: 22px;
-                border-bottom-right-radius: 22px;
-            }}
-            QLabel {{
-                color: {TEXT_PRIMARY};
-                background: transparent;
-                font-family: "Segoe UI", system-ui, sans-serif;
-            }}
-            """
-        )
+        self._apply_shell_style(self.settings.active_mode)
         shell_layout = QVBoxLayout(self.shell)
         shell_layout.setContentsMargins(14, 6, 14, 10)
         shell_layout.setSpacing(8)
@@ -245,6 +251,13 @@ class KitodamaIsland(QWidget):
 
         nav_row.addStretch(1)
 
+        self.btn_cool = QPushButton()
+        self.btn_cool.setToolTip("Cool Mode (Quiet + DND + Cyan Glow)")
+        self.btn_cool.setFixedSize(28, 28)
+        self.btn_cool.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cool.clicked.connect(self._toggle_cool_mode)
+        nav_row.addWidget(self.btn_cool)
+
         self.btn_pin = QPushButton()
         self.btn_pin.setToolTip("Pin Control Centre open")
         self.btn_pin.setFixedSize(28, 28)
@@ -280,7 +293,9 @@ class KitodamaIsland(QWidget):
         self.controls_tab = ControlsTab(
             on_thermal_mode=self.on_thermal_mode,
             on_toggle_dnd=self._on_dnd_changed,
+            on_kitodama_mode=lambda m: self.set_mode(m, trigger_system=True),
             dnd_enabled=self.settings.dnd_enabled,
+            active_mode=self.settings.active_mode,
         )
         self.today_tab = TodayTab(
             store=self.store,
@@ -438,6 +453,105 @@ class KitodamaIsland(QWidget):
 
         self.select_tab(0)
         self.setGeometry(self._target_geometry(expanded=False))
+        initial_mode = "cool" if self.settings.cool_mode else self.settings.active_mode
+        self.set_mode(initial_mode, trigger_system=False)
+
+    def _apply_shell_style(self, mode: str) -> None:
+        borders = {
+            "cool": ("#18464D", COOL_CYAN),
+            "focus": ("#274222", "#A3C97D"),
+            "game": ("#4A1C21", "#E06C75"),
+        }
+        side, bottom = borders.get(mode, ("#1E1E1E", "#222222"))
+        self.shell.setStyleSheet(
+            f"""
+            #KitodamaShell {{
+                background-color: {PURE_BLACK};
+                border-left: 1px solid {side};
+                border-right: 1px solid {side};
+                border-bottom: 1px solid {bottom};
+                border-top: none;
+                border-top-left-radius: 0px;
+                border-top-right-radius: 0px;
+                border-bottom-left-radius: 22px;
+                border-bottom-right-radius: 22px;
+            }}
+            QLabel {{
+                color: {TEXT_PRIMARY};
+                background: transparent;
+                font-family: "Segoe UI", system-ui, sans-serif;
+            }}
+            """
+        )
+
+    def _step_cool_pulse(self) -> None:
+        self.orb.step_pulse()
+        self.orb_expanded.step_pulse()
+
+    def _toggle_cool_mode(self) -> None:
+        next_mode = "balanced" if self.settings.active_mode == "cool" else "cool"
+        self.set_mode(next_mode, trigger_system=True)
+
+    def set_cool_mode(self, enabled: bool, trigger_system: bool = True) -> None:
+        """Toggle Kitodama Cool Mode."""
+        self.set_mode("cool" if enabled else "balanced", trigger_system=trigger_system)
+
+    def set_mode(self, mode: str, trigger_system: bool = True) -> None:
+        """Switch between Kitodama modes: balanced, cool, focus, game."""
+        norm = mode.strip().lower()
+        if norm not in {"balanced", "cool", "focus", "game"}:
+            norm = "balanced"
+        self.settings.active_mode = norm
+        self.settings.cool_mode = norm == "cool"
+        self.settings.save()
+
+        self._apply_shell_style(norm)
+        self.orb.set_mode(norm)
+        self.orb_expanded.set_mode(norm)
+        self.controls_tab.set_active_mode_pill(norm)
+
+        if norm != "balanced":
+            self._cool_pulse_timer.start()
+        else:
+            self._cool_pulse_timer.stop()
+
+        if norm == "cool":
+            self.btn_cool.setIcon(make_vector_icon("cool", COOL_CYAN, 14))
+            self.btn_cool.setStyleSheet(
+                f"QPushButton {{ background: {COOL_BG}; border: 1px solid {COOL_CYAN}; "
+                "border-radius: 14px; }}"
+            )
+            self.set_status("Cool Mode")
+            if trigger_system:
+                self.controls_tab.tile_dnd.setChecked(True)
+                if "quiet" in getattr(self.controls_tab, "_thermal_btns", {}):
+                    self.controls_tab._select_thermal("quiet")
+        elif norm == "focus":
+            self.btn_cool.setIcon(make_vector_icon("cool", TEXT_MUTED, 14))
+            self.btn_cool.setStyleSheet(self._circle_btn_style(False))
+            self.set_status("Focus Mode")
+            if trigger_system:
+                self.controls_tab.tile_dnd.setChecked(True)
+                if "balanced" in getattr(self.controls_tab, "_thermal_btns", {}):
+                    self.controls_tab._select_thermal("balanced")
+                self.today_tab._set_pomodoro(20)
+                self.select_tab(1)
+        elif norm == "game":
+            self.btn_cool.setIcon(make_vector_icon("cool", TEXT_MUTED, 14))
+            self.btn_cool.setStyleSheet(self._circle_btn_style(False))
+            self.set_status("Game Mode")
+            if trigger_system:
+                self.controls_tab.tile_dnd.setChecked(True)
+                if "gmode" in getattr(self.controls_tab, "_thermal_btns", {}):
+                    self.controls_tab._select_thermal("gmode")
+        else:
+            self.btn_cool.setIcon(make_vector_icon("cool", TEXT_MUTED, 14))
+            self.btn_cool.setStyleSheet(self._circle_btn_style(False))
+            self.set_status("Ready")
+            if trigger_system:
+                self.controls_tab.tile_dnd.setChecked(False)
+                if "balanced" in getattr(self.controls_tab, "_thermal_btns", {}):
+                    self.controls_tab._select_thermal("balanced")
 
     @staticmethod
     def _circle_btn_style(active: bool) -> str:

@@ -175,11 +175,14 @@ class ControlsTab(QWidget):
         self,
         on_thermal_mode: Callable[[str], object] | None = None,
         on_toggle_dnd: Callable[[bool], None] | None = None,
+        on_kitodama_mode: Callable[[str], None] | None = None,
         dnd_enabled: bool = False,
+        active_mode: str = "balanced",
     ) -> None:
         super().__init__()
         self.on_thermal_mode = on_thermal_mode
         self.on_toggle_dnd = on_toggle_dnd
+        self.on_kitodama_mode = on_kitodama_mode
         self._playing = False
         self._polling = False
         self._audio_name = "Speakers"
@@ -264,6 +267,38 @@ class ControlsTab(QWidget):
                 self._thermal_btns[mode] = btn
                 t_lay.addWidget(btn)
             root.addWidget(thermal_bar)
+
+        # Kitodama Modes Strip (Balanced · Cool · Focus · Game)
+        modes_bar = QFrame()
+        modes_bar.setStyleSheet(
+            f"background: {TILE_BG}; border: 1px solid {BORDER_SUBTLE}; border-radius: 14px;"
+        )
+        km_lay = QHBoxLayout(modes_bar)
+        km_lay.setContentsMargins(12, 6, 12, 6)
+        km_lay.setSpacing(6)
+        km_lbl = QLabel("Kitodama Mode")
+        km_lbl.setStyleSheet(
+            f"color: {TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
+        )
+        km_lay.addWidget(km_lbl)
+        km_lay.addStretch(1)
+
+        self._mode_btns: dict[str, QPushButton] = {}
+        for m_key, m_label in [
+            ("balanced", "Balanced"),
+            ("cool", "Cool"),
+            ("focus", "Focus"),
+            ("game", "Game"),
+        ]:
+            btn = QPushButton(m_label)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setChecked(m_key == active_mode)
+            btn.setStyleSheet(self._thermal_btn_style(m_key == active_mode))
+            btn.clicked.connect(lambda _c, k=m_key: self._select_kitodama_mode(k))
+            self._mode_btns[m_key] = btn
+            km_lay.addWidget(btn)
+        root.addWidget(modes_bar)
 
         # Full-width Volume Card
         vol_card = QFrame()
@@ -430,6 +465,16 @@ class ControlsTab(QWidget):
             f"border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 600; }}"
             f"QPushButton:hover {{ color: {TEXT_PRIMARY}; background: #292929; }}"
         )
+
+    def _select_kitodama_mode(self, mode: str) -> None:
+        self.set_active_mode_pill(mode)
+        if self.on_kitodama_mode is not None:
+            self.on_kitodama_mode(mode)
+
+    def set_active_mode_pill(self, mode: str) -> None:
+        for k, btn in self._mode_btns.items():
+            btn.setChecked(k == mode)
+            btn.setStyleSheet(self._thermal_btn_style(k == mode))
 
     def _select_thermal(self, mode: str) -> None:
         for k, btn in self._thermal_btns.items():

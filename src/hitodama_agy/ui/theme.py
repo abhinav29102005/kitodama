@@ -25,6 +25,8 @@ GREEN_DONE = "#A3C97D"
 MEDIA_BLUE = "#A4CCF2"
 GPU_LAVENDER = "#D3A6ED"
 SOUL_CYAN = "#8CD8FF"
+COOL_CYAN = "#5CE1E6"
+COOL_BG = "rgba(92, 225, 230, 0.15)"
 DANGER_RED = "#E06C75"
 
 
@@ -179,6 +181,16 @@ def make_vector_icon(name: str, color: str = TEXT_PRIMARY, size: int = 16) -> QI
     elif name == "chevron_up":
         p.drawLine(QPointF(s * 0.24, s * 0.62), QPointF(s * 0.5, s * 0.36))
         p.drawLine(QPointF(s * 0.5, s * 0.36), QPointF(s * 0.76, s * 0.62))
+    elif name == "cool":
+        # Crisp 6-point crystal / snowflake glyph
+        cx, cy, r = s * 0.5, s * 0.5, s * 0.34
+        p.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
+        dx, dy = r * 0.866, r * 0.5
+        p.drawLine(QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy))
+        p.drawLine(QPointF(cx - dx, cy + dy), QPointF(cx + dx, cy - dy))
+        p.setBrush(c)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy), s * 0.08, s * 0.08)
 
     p.end()
     return QIcon(pix)
@@ -196,6 +208,8 @@ class KitodamaSettings:
     whisper_model: str = "base.en"
     pomodoro_minutes: int = 5
     dnd_enabled: bool = False
+    cool_mode: bool = False
+    active_mode: str = "balanced"
     starred_apps: list[str] = field(
         default_factory=lambda: ["chrome", "vscode", "terminal", "notepad"]
     )
